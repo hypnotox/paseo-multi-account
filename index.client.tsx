@@ -8,7 +8,7 @@ export default function contribute(client: PluginClientContext) {
     startPills(client),
     client.addComposerItem({ id: "account", Component: AccountChip }),
     client.addScreen({ id: ACCOUNTS_SCREEN, title: "Accounts", Component: AccountsScreen }),
-    client.addSidebarFooterItem({ id: "accounts", title: "Accounts", Component: AccountsSidebarItem }),
+    client.addSidebarHeaderItem({ id: "accounts", title: "Accounts", Component: AccountsSidebarItem }),
     client.addCommandCenterItem({
       id: "open-accounts",
       title: "Open accounts",

@@ -26,7 +26,7 @@ Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop
 
 Account 1 of each provider is the login the harness already has: `~/.claude` for Claude, `~/.gemini` for Antigravity. Every further account gets a directory of its own.
 
-1. Open **Accounts** at the foot of the sidebar, or *Open accounts* in the Command Center. Under the provider, press **Add account**, optionally type a **Label**, check the **Directory** (by default a sibling such as `~/.claude2`), and press **Add account 2**. The plugin creates the directory and links it to account 1.
+1. Open **Accounts** at the top of the sidebar, or *Open accounts* in the Command Center. Under the provider, press **Add account**, optionally type a **Label**, check the **Directory** (by default a sibling such as `~/.claude2`), and press **Add account 2**. The plugin creates the directory and links it to account 1.
 2. The new account's card shows a sign-in notice with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
 3. Press **Refresh**. The card now shows the account's email and usage.
 
