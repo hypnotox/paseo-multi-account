@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Copied from Paseo 0.20.3 (Apache-2.0, see server/vendor/LICENSE) by scripts/vendor-paseo-usage.sh,
+// Copied from Paseo 0.21.1 (Apache-2.0, see server/vendor/LICENSE) by scripts/vendor-paseo-usage.sh,
 // which added these three lines. Do not edit; rerun the script.
 /**
  * How long a Claude login waits after the OAuth API answers 429, before either OAuth endpoint
