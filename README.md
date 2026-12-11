@@ -77,7 +77,7 @@ With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), a handoff
 - Account 1 is always the harness's default directory. A primary login in a custom `CLAUDE_CONFIG_DIR` is not supported.
 - Labels do not reach Paseo's usage modal, which names a card by its login's email.
 - A new account takes the lowest free number. Sessions recorded on a removed account run on the default account, and on an account added later under the same number.
-- Paseo's own Claude usage card also shows the login of an open session. While a session runs on an added account, the plugin hides its own card for that account; after a plugin reload the same login can show twice until the session's next turn.
+- Paseo's own Claude usage card shows an added account's login itself once an app has opened the context details of a session on that account. The plugin then hides its own card for the account. For up to about a minute after the details are first opened, the login can show twice. For up to about two minutes after that session ends, the account can be missing from the usage modal; **Refresh** does not shorten this.
 
 ## Development
 

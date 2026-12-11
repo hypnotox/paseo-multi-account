@@ -2,10 +2,11 @@ import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import type { UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.server.ts";
-import { type AccountSettings, accountInfoRpc, accountSettings, accountSettingsFeed } from "../shared/accounts.ts";
-import { tempDir } from "./helpers.ts";
+import { type AccountSettings, accountInfoRpc, accountSettings, accountSettingsFeed, CLAUDE_USAGE_SOURCE } from "../shared/accounts.ts";
+import { cardDirs, isolateLogins, signInClaude, tempDir } from "./helpers.ts";
 
 const temp = tempDir();
 /** The temporary home directory: every account directory of a test lives under it. */
@@ -28,7 +29,7 @@ const configured = (): AccountSettings =>
 let stops: (() => void)[] = [];
 
 beforeEach(() => {
-  vi.stubEnv("HOME", temp.dir);
+  isolateLogins(temp.dir);
   // The plugin mirrors into directories under the home directory: never run it on the real one.
   if (homedir() !== temp.dir) throw new Error("the home directory is not the test's temporary directory");
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -43,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const stop of stops) stop();
   stops = [];
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -54,6 +56,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 function start(initial: AccountSettings) {
   const handlers = new Map<string, Handler>();
   const hooks = new Map<string, Handler>();
+  const usageSources = new Map<string, UsageSourceRegistration>();
   let current = initial;
   let listener: ((state: unknown) => unknown) | null = null;
   const state = () => ({ status: "ready", revision: "1", values: current });
@@ -66,7 +69,7 @@ function start(initial: AccountSettings) {
         return () => {};
       },
     }),
-    registerUsageSource: () => {},
+    registerUsageSource: (source: UsageSourceRegistration) => usageSources.set(source.id, source),
     addHook: (name: string, handler: Handler) => {
       hooks.set(name, handler);
       return () => hooks.delete(name);
@@ -94,6 +97,15 @@ function start(initial: AccountSettings) {
       hook<{ env: Record<string, string>; wrap?: readonly string[] } | undefined>("agent.open.before", {
         request: { agentId: "agent-1", purpose: "interactive", metadata: {}, env: {}, ...request },
       }),
+    /** The directories of the added Claude accounts' cards in a host-wide usage listing. */
+    async claudeCards() {
+      // The source waits a moment for the other calls of Paseo's listing pass; the test skips that wait.
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      const listing = usageSources.get(CLAUDE_USAGE_SOURCE)?.discover({ kind: "global" });
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+      return cardDirs((await listing) ?? []);
+    },
     info: (provider: string) =>
       handlers.get(accountInfoRpc.name)?.({ provider, withUsage: false } as never, {} as never) as Promise<{
         accounts: { id: string; email: string | null; signIn: string | null; issues: string[] }[];
@@ -226,6 +238,17 @@ describe("the settings", () => {
     await feed((values) => seen.push(values.claude.added.length));
     await change(configured());
     expect(seen).toEqual([0, 2]);
+  });
+});
+
+describe("the usage cards", () => {
+  it("list an added Claude account while a session is open on it", async () => {
+    signInClaude(home(".claude2"));
+    const { open, claudeCards } = start(configured());
+
+    await open({ provider: "claude", metadata: { claudeAccount: "2" } });
+
+    expect(await claudeCards()).toEqual([home(".claude2")]);
   });
 });
 

@@ -69,16 +69,12 @@ export default function contribute(server: PluginServerContext) {
     else void readSettings().then((values) => send(latest ?? values));
   });
 
-  const usage = registerUsageSources(server, {
+  registerUsageSources(server, {
     home,
     addedDirs: async (provider) => addedDirs(await readSettings(), provider),
     antigravityLaunch: antigravity.directLaunch,
     antigravityEmail: antigravity.email,
   });
-  /** Tells the usage source which login a Claude session runs on, so it does not show it twice. */
-  const noteSession = (agentId: string, provider: string, account: Account) => {
-    if (provider === "claude") usage.noteClaudeSession(agentId, dirOf(account));
-  };
 
   // Every open of a session (create, resume, reload) picks its login here. Paseo lets this hook
   // change env and wrap, but not metadata.
@@ -92,24 +88,9 @@ export default function contribute(server: PluginServerContext) {
       warn(`agent ${request.agentId} is recorded on ${provider} account ${recorded}, which is not configured; using account ${account.id}`);
     }
     const dir = dirOf(account);
-    if (request.purpose === "interactive") {
-      noteSession(request.agentId, provider, account);
-      if (dir) await mirrors.run(provider, dir);
-    }
+    if (dir && request.purpose === "interactive") await mirrors.run(provider, dir);
     return { ...request, ...harnesses[provider].launch(request.env, dir, addedDirs(values, provider)) };
   });
-
-  const removeTurn = server.addHook("agent.turn.before", async ({ agent }) => {
-    if (!isAccountProvider(agent.provider)) return;
-    noteSession(
-      agent.id,
-      agent.provider,
-      resolveAccount(await readSettings(), agent.provider, recordedAccount(agent.metadata, agent.provider)),
-    );
-  });
-  const forget = async ({ agent }: { agent: { id: string } }) => usage.noteClaudeSession(agent.id, null);
-  const removeClose = server.addHook("agent.close.after", forget);
-  const removeArchive = server.addHook("agent.archive.after", forget);
 
   // A paseo-continuity handoff successor stays on its predecessor's account. The predecessor is
   // still live here, and setting the account now lets the first open use it.
@@ -159,8 +140,5 @@ export default function contribute(server: PluginServerContext) {
     removeOpen();
     removeInherit();
     removeCreate();
-    removeTurn();
-    removeClose();
-    removeArchive();
   };
 }

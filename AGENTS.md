@@ -31,7 +31,7 @@
 - A launch `wrap` is the only way to add an argument: Antigravity's `--gemini_dir` has to follow `agy`, so the wrap is a `/bin/sh -c` that re-orders the command.
 - A composer item mounts on a phone only while the composer's overflow sheet is open. Pills are therefore registered per agent from the plugin's own agent-list subscription, and the chip shows inline buttons on a compact layout instead of opening a dialog from the sheet.
 - Client code outside React cannot use `useSettings`; the pills get the settings from the `accounts.settings` subscription, which the server feeds from `settings.subscribe`.
-- Paseo's own usage sources find only the login of a provider's configured launch. Usage-source ids are global across plugins, and a usage `discover` gets no Paseo handle, so the plugin tracks which added account open Claude sessions use to avoid a duplicate card.
+- Paseo's own usage sources find the login of a provider's configured launch, and a session's login only for an agent a client listed usage for by id, which the app does while the session's context details are open. For those agents Paseo sends every usage source a session-scope `discover` call with the session's launch environment. Usage-source ids are global across plugins and a usage `discover` gets no Paseo handle, so that call is the only sign that Paseo shows an added Claude account itself; the plugin's source then leaves out its own card for that account. `server/usage-sources.ts` holds the timing and its reasons.
 
 ## Commands and gates
 
