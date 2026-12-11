@@ -14,7 +14,6 @@ import {
   accountSettingsFeed,
   accountsOf,
   DEFAULT_SETTINGS,
-  defaultAccount,
   isAccountProvider,
   PROVIDERS,
   type Provider,
@@ -92,32 +91,25 @@ export default function contribute(server: PluginServerContext) {
     return { ...request, ...harnesses[provider].launch(request.env, dir, addedDirs(values, provider)) };
   });
 
-  // A paseo-continuity handoff successor stays on its predecessor's account. The predecessor is
-  // still live here, and setting the account now lets the first open use it.
-  const removeInherit = server.addHook("agent.create.before", async ({ request }, { paseo }) => {
+  // Record the choice before the first open so a change of default cannot separate launch from metadata.
+  const removeCreate = server.addHook("agent.create.before", async ({ request }, { paseo }) => {
     // Paseo accepts "provider/model" as the provider; paseo-continuity creates successors that way.
     const provider = request.config.provider.split("/")[0];
     const metadata = request.metadata ?? {};
-    const predecessor = metadata[PREDECESSOR_KEY];
-    if (!isAccountProvider(provider) || typeof predecessor !== "string") return;
-    if (recordedAccount(metadata, provider) !== null) return;
-    try {
-      const result = await paseo.agents.ref(predecessor).refresh();
-      const account = recordedAccount(result?.agent.metadata, provider);
-      if (account === null) return;
-      return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: account } };
-    } catch (err) {
-      warn(`reading handoff predecessor ${predecessor} failed; using the default account`, err);
-      return;
-    }
-  });
+    if (!isAccountProvider(provider) || recordedAccount(metadata, provider) !== null) return;
 
-  // A session created without a pick keeps the default it started with, even if the default changes.
-  const removeCreate = server.addHook("agent.create.after", async ({ agent }, { paseo }) => {
-    const provider = agent.provider;
-    if (!isAccountProvider(provider) || recordedAccount(agent.metadata, provider) !== null) return;
-    const account = defaultAccount(await readSettings(), provider);
-    await paseo.agents.ref(agent.id).setMetadata({ [ACCOUNT_KEY[provider]]: account.id });
+    let inherited: string | null = null;
+    const predecessor = metadata[PREDECESSOR_KEY];
+    if (typeof predecessor === "string") {
+      try {
+        const result = await paseo.agents.ref(predecessor).refresh();
+        inherited = recordedAccount(result?.agent.metadata, provider);
+      } catch (err) {
+        warn(`reading handoff predecessor ${predecessor} failed; using the default account`, err);
+      }
+    }
+    const account = resolveAccount(await readSettings(), provider, inherited).id;
+    return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: account } };
   });
 
   server.handle(accountInfoRpc, async ({ provider, withUsage }) => {
@@ -140,7 +132,6 @@ export default function contribute(server: PluginServerContext) {
   return () => {
     void removeSettings();
     removeOpen();
-    removeInherit();
     removeCreate();
   };
 }

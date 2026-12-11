@@ -199,16 +199,18 @@ describe("opening an Antigravity session", () => {
 });
 
 describe("a new session", () => {
-  it("records the provider's default account when none was picked", async () => {
+  it("opens on the default recorded during creation even if the default changes before launch", async () => {
     const settings = configured();
     settings.claude.defaultAccount = "3";
-    const { hook, metadata } = start(settings);
+    const { change, hook, open } = start(settings);
+    const request = { config: { provider: "claude" }, metadata: { other: true } };
+    const created = await hook<{ metadata: Record<string, unknown> } | undefined>("agent.create.before", { request });
 
-    await hook("agent.create.after", { agent: { id: "new", provider: "claude", metadata: {} } });
-    await hook("agent.create.after", { agent: { id: "picked", provider: "claude", metadata: { claudeAccount: "2" } } });
+    await change({ ...settings, claude: { ...settings.claude, defaultAccount: "2" } });
+    const result = await open({ provider: "claude", metadata: created?.metadata ?? request.metadata });
 
-    expect(metadata.get("new")).toEqual({ claudeAccount: "3" });
-    expect(metadata.has("picked")).toBe(false);
+    expect(result?.env.CLAUDE_CONFIG_DIR).toBe(home("elsewhere", "claude-three"));
+    expect(created?.metadata).toEqual({ other: true, claudeAccount: "3" });
   });
 
   it("created by a paseo-continuity handoff starts on its predecessor's account", async () => {
@@ -216,6 +218,26 @@ describe("a new session", () => {
     metadata.set("old", { claudeAccount: "2" });
 
     const request = { config: { provider: "claude/claude-sonnet-5-5" }, metadata: { "paseo-continuity.predecessor": "old" } };
+    const result = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", { request });
+
+    expect(result.metadata.claudeAccount).toBe("2");
+  });
+
+  it("preserves an explicit account even for a handoff", async () => {
+    const { hook, metadata } = start(configured());
+    metadata.set("old", { claudeAccount: "3" });
+    const request = { config: { provider: "claude" }, metadata: { "paseo-continuity.predecessor": "old", claudeAccount: "2" } };
+    const result = await hook<typeof request | undefined>("agent.create.before", { request });
+    expect((result ?? request).metadata.claudeAccount).toBe("2");
+  });
+
+  it("falls back to the current default when a handoff predecessor's account was removed", async () => {
+    const settings = configured();
+    settings.claude.defaultAccount = "2";
+    const { hook, metadata } = start(settings);
+    metadata.set("old", { claudeAccount: "9" });
+
+    const request = { config: { provider: "claude" }, metadata: { "paseo-continuity.predecessor": "old" } };
     const result = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", { request });
 
     expect(result.metadata.claudeAccount).toBe("2");
