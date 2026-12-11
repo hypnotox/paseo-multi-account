@@ -46,6 +46,8 @@ export function claudeHarness(home: string): AccountHarness {
   const profileOf = (dir: string | null) => join(dir ?? home, ".claude.json");
 
   return {
+    primaryDir,
+
     launch(env, dir, addedDirs) {
       const next = { ...env };
       if (dir) next.CLAUDE_CONFIG_DIR = dir;
@@ -54,9 +56,9 @@ export function claudeHarness(home: string): AccountHarness {
     },
 
     async mirror(dir) {
-      const issues = await mirrorEntries(primaryDir, dir, [...SHARED, ...(await skillEntries(primaryDir))]);
-      const profileIssue = await syncProfile(profileOf(null), profileOf(dir));
-      return profileIssue ? [...issues, profileIssue] : issues;
+      return mirrorEntries(primaryDir, dir, [...SHARED, ...(await skillEntries(primaryDir))], () =>
+        syncProfile(profileOf(null), profileOf(dir)),
+      );
     },
 
     async email(dir) {

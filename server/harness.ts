@@ -16,6 +16,8 @@ interface AccountLaunch {
  * the primary in everything except the login. `dir` is that directory, and null names the primary.
  */
 export interface AccountHarness {
+  /** The default account's data directory on the host. */
+  readonly primaryDir: string;
   /**
    * The environment, and where the harness needs one a launch wrap, that make a session run on the
    * account. For the primary it removes what an added account's launch set, because a daemon

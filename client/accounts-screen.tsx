@@ -79,7 +79,9 @@ function AccountCard({ theme, account, details, loading, isDefault, choice, comp
   const { colors } = theme;
   const toast = useToast();
   const color = accountColor(account);
-  const login = details === null ? (loading ? "Checking login…" : "Login unknown") : (details.email ?? "Not signed in");
+  const blocked = details?.blocked ?? false;
+  const login =
+    details?.email ?? (blocked ? "Directory unavailable" : details ? "Not signed in" : loading ? "Checking login…" : "Login unknown");
   const signIn = details && !details.email ? details.signIn : null;
   const copy = (command: string) =>
     copyText(command).then(
@@ -87,7 +89,9 @@ function AccountCard({ theme, account, details, loading, isDefault, choice, comp
       () => toast.error("Could not copy the command."),
     );
   const makeDefaultButton =
-    choice && !isDefault ? <Button theme={theme} label="Make default" variant="ghost" disabled={disabled} onPress={makeDefault} /> : null;
+    choice && !isDefault ? (
+      <Button theme={theme} label="Make default" variant="ghost" disabled={disabled || blocked} onPress={makeDefault} />
+    ) : null;
 
   return (
     <View
@@ -161,7 +165,9 @@ function AccountCard({ theme, account, details, loading, isDefault, choice, comp
       {details && details.issues.length > 0 ? (
         <Notice theme={theme} color={colors.statusWarning} icon="TriangleAlert">
           <Text style={{ color: colors.foreground, fontSize: 13 }}>
-            Not fully mirrored. These stay account {account.id}'s own instead of following account {PRIMARY_ACCOUNT}:
+            {blocked
+              ? "Directory conflict"
+              : `Not fully mirrored. These stay account ${account.id}'s own instead of following account ${PRIMARY_ACCOUNT}:`}
           </Text>
           <Text selectable style={{ color: colors.foreground, fontSize: 12, fontFamily: MONOSPACE }}>
             {details.issues.join("\n")}
@@ -269,7 +275,7 @@ function ProviderGroup({ theme, provider, settings, ready, saving, save, compact
           save={save}
           onClose={(added) => {
             setAdding(false);
-            if (added) toast.show(`Account ${added.id} added. Sign it in with the command on its card.`);
+            if (added) toast.show(`${accountName({ id: added.id, label: added.label ?? null })} added.`);
           }}
         />
       ) : null}

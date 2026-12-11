@@ -111,6 +111,8 @@ export function antigravityHarness(home: string): AntigravityHarness {
   }
 
   return {
+    primaryDir,
+
     launch(env, dir) {
       if (!dir) return { env: accountEnv(env, null) };
       // Paseo starts the harness as [...wrap, command, ...args], so the shell gets $0 = the data

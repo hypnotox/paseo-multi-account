@@ -10,9 +10,11 @@ export interface AccountDetails {
   windows: UsageWindow[];
   /** Why usage is missing, such as a signed-out account. */
   usageError: string | null;
-  /** The shell command that signs an added account in; null for the primary. */
+  /** The shell command that signs an added account in. Null for the primary or a blocked account. */
   signIn: string | null;
-  /** What an added account's directory cannot share with the primary's. */
+  /** True when the account's directory conflicts with another account's and cannot be used. */
+  blocked: boolean;
+  /** Directory conflicts or entries the account cannot share with the primary. */
   issues: string[];
 }
 
@@ -47,13 +49,13 @@ async function fetchDetails(provider: Provider, withUsage: boolean, info: InfoRp
   // Usage is a nice-to-have: show the accounts even when the report fails.
   const usage = withUsage && provider === "claude" ? await paseo.providers.listUsage().catch(() => null) : null;
   const result: Record<string, AccountDetails> = {};
-  for (const { id, email, usage: own, signIn, issues } of accounts) {
+  for (const { id, email, usage: own, signIn, blocked, issues } of accounts) {
     const kept = previous?.[id]?.email === email ? previous[id] : null;
     const report = email
       ? usage?.providers.find((p) => CLAUDE_SOURCES.has(p.providerId) && p.displayName === `Claude (${email})`)
       : undefined;
     if (own) {
-      result[id] = { email, plan: null, windows: own.windows, usageError: own.error, signIn, issues };
+      result[id] = { email, plan: null, windows: own.windows, usageError: own.error, signIn, blocked, issues };
     } else if (report) {
       const windows = (report.windows ?? []).map((w) => ({
         label: w.label,
@@ -61,10 +63,10 @@ async function fetchDetails(provider: Provider, withUsage: boolean, info: InfoRp
         resetsAt: w.resetsAt ?? null,
         tone: w.tone ?? "default",
       }));
-      result[id] = { email, plan: report.planLabel ?? null, windows, usageError: null, signIn, issues };
+      result[id] = { email, plan: report.planLabel ?? null, windows, usageError: null, signIn, blocked, issues };
     } else {
       const usageError = withUsage ? null : (kept?.usageError ?? null);
-      result[id] = { email, plan: kept?.plan ?? null, windows: kept?.windows ?? [], usageError, signIn, issues };
+      result[id] = { email, plan: kept?.plan ?? null, windows: kept?.windows ?? [], usageError, signIn, blocked, issues };
     }
   }
   return result;

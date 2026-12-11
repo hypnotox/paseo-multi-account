@@ -66,12 +66,29 @@ function overlaps(a: string, b: string): boolean {
   return inside(a, b) || inside(b, a);
 }
 
-/** The path with the links of its existing part resolved; the rest of it does not exist yet. */
-async function resolveExisting(path: string): Promise<string> {
+/** The path with links resolved, including dangling links whose target does not exist yet. */
+async function resolveExisting(path: string, seen = new Set<string>()): Promise<string> {
   const real = await resolved(path);
   if (real !== null) return real;
   const parent = dirname(path);
-  return parent === path ? path : join(await resolveExisting(parent), basename(path));
+  if (parent === path) return path;
+  const base = join(await resolveExisting(parent, seen), basename(path));
+  const target = await readlink(base).catch(() => null);
+  if (target !== null && !seen.has(base)) {
+    seen.add(base);
+    return resolveExisting(resolve(dirname(base), target), seen);
+  }
+  return base;
+}
+
+/** Canonical path, resolving links in the existing prefix even if the account is new. */
+export const resolveDirectory = (path: string): Promise<string> => resolveExisting(resolve(path));
+
+/** Both directories are canonical. Either one containing the other would mix their files. */
+export function primaryOverlap(primary: string, account: string): string | null {
+  return overlaps(primary, account)
+    ? `${account} overlaps the primary account's directory ${primary}; give the account a directory of its own`
+    : null;
 }
 
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -79,24 +96,33 @@ const reason = (err: unknown) => (err instanceof Error ? err.message : String(er
 /**
  * Makes each entry of `accountDir` a link to the same entry of `primaryDir`, creating the account
  * directory when needed. Idempotent. Returns one message per entry it could not share; an entry
- * that fails does not keep the others from being shared.
+ * that fails does not keep the others from being shared. `finish` mirrors anything that needs a
+ * different operation, and runs only after the account directory has passed the overlap check.
  */
-export async function mirrorEntries(primaryDir: string, accountDir: string, entries: readonly MirrorEntry[]): Promise<string[]> {
+export async function mirrorEntries(
+  primaryDir: string,
+  accountDir: string,
+  entries: readonly MirrorEntry[],
+  finish?: () => Promise<string | null>,
+): Promise<string[]> {
   const primary = await resolved(primaryDir);
-  if (primary === null) return [`${primaryDir} does not exist, so there is nothing to mirror`];
-  // Linking a directory to itself would replace the primary's files by links to themselves, and
-  // one inside the other would mix the two accounts' files. Checked before anything is created.
-  if (overlaps(primary, await resolveExisting(resolve(accountDir)))) {
-    return [`${accountDir} overlaps the primary account's directory ${primaryDir}; give the account a directory of its own`];
-  }
-  await mkdir(accountDir, { recursive: true });
+  const overlap = primaryOverlap(primary ?? (await resolveDirectory(primaryDir)), await resolveDirectory(accountDir));
+  if (overlap) return [overlap];
+
   const issues: string[] = [];
-  for (const entry of entries) {
-    const target = join(accountDir, entry.path);
-    const issue = await linkEntry(join(primaryDir, entry.path), target, entry).catch(
-      (err: unknown) => `${target} could not be shared: ${reason(err)}`,
-    );
-    if (issue) issues.push(issue);
+  if (primary === null) {
+    issues.push(`${primaryDir} does not exist, so there is nothing to mirror`);
+  } else {
+    await mkdir(accountDir, { recursive: true });
+    for (const entry of entries) {
+      const target = join(accountDir, entry.path);
+      const issue = await linkEntry(join(primaryDir, entry.path), target, entry).catch(
+        (err: unknown) => `${target} could not be shared: ${reason(err)}`,
+      );
+      if (issue) issues.push(issue);
+    }
   }
+  const finalIssue = await finish?.();
+  if (finalIssue) issues.push(finalIssue);
   return issues;
 }

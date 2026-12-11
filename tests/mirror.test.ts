@@ -115,12 +115,14 @@ describe("mirrorEntries", () => {
   it("refuses a directory inside the primary's even when its name starts with two dots or it is reached through a link", async () => {
     const { primary } = dirs();
     symlinkSync(primary, join(temp.dir, "alias"));
+    symlinkSync(join(primary, "missing"), join(temp.dir, "dangling"));
 
-    for (const account of [join(primary, "..own"), join(temp.dir, "alias", "inside")]) {
+    for (const account of [join(primary, "..own"), join(temp.dir, "alias", "inside"), join(temp.dir, "dangling")]) {
       expect(await mirrorEntries(primary, account, [{ path: "registry.json" }])).toHaveLength(1);
     }
     expect(() => lstatSync(join(primary, "..own"))).toThrow();
     expect(() => lstatSync(join(primary, "inside"))).toThrow();
+    expect(() => lstatSync(join(primary, "missing"))).toThrow();
   });
 
   it("never removes an entry that is already the primary's, reached through a link further up", async () => {

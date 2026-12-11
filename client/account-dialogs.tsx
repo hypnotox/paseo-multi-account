@@ -98,7 +98,8 @@ export function AddAccountDialog({ theme, provider, settings, saving, save, onCl
   const [error, setError] = useState<string | null>(null);
   const problem = labelProblem(label);
   const add = () => {
-    const account: AddedAccount = { ...proposal, label, dir: dir.trim() };
+    const trimmed = label.trim();
+    const account: AddedAccount = { ...proposal, ...(trimmed ? { label: trimmed } : {}), dir: dir.trim() };
     save({ added: [...settings[provider].added, account] }).then(
       (message) => (message === null ? onClose(account) : setError(message)),
       (err: unknown) => setError(err instanceof Error ? err.message : String(err)),

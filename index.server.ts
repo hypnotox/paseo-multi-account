@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { accountDirectories } from "./server/account-directories.ts";
 import { antigravityHarness } from "./server/antigravity.ts";
 import { claudeHarness } from "./server/claude.ts";
 import { type AccountHarness, expandHome } from "./server/harness.ts";
@@ -7,7 +8,6 @@ import { createMirrors } from "./server/mirror-runner.ts";
 import { registerUsageSources } from "./server/usage-sources.ts";
 import {
   ACCOUNT_KEY,
-  type Account,
   type AccountSettings,
   accountInfoRpc,
   accountSettings,
@@ -37,26 +37,33 @@ export default function contribute(server: PluginServerContext) {
     const state = await settings.read();
     return state.status === "ready" ? state.values : DEFAULT_SETTINGS;
   };
-  /** The account's own directory as an absolute path; null for the primary. */
-  const dirOf = (account: Account) => (account.dir === null ? null : expandHome(account.dir, home));
-  const addedDirs = (values: AccountSettings, provider: Provider) => values[provider].added.map((account) => expandHome(account.dir, home));
-
-  // An added account's directory gets its links when the account is configured, so they exist
-  // before its first sign-in, and again at every open of a session on it.
-  const mirrorAll = (values: AccountSettings) => {
-    for (const provider of PROVIDERS) for (const dir of addedDirs(values, provider)) void mirrors.run(provider, dir);
-  };
-  readSettings().then(mirrorAll, (err: unknown) =>
-    warn("reading the settings at start failed; accounts are mirrored when sessions open", err),
-  );
+  const directoriesOf = (values: AccountSettings, provider: Provider) =>
+    accountDirectories(home, harnesses[provider].primaryDir, values[provider].added);
 
   /** The settings of the latest change, so a new subscriber cannot get an older state after it. */
   let latest: AccountSettings | null = null;
+
+  // Mirror a new account before its first sign-in. Directory conflicts are reported by accounts.info.
+  const mirrorAll = async (values: AccountSettings) => {
+    await Promise.all(
+      PROVIDERS.map(async (provider) => {
+        const directories = await directoriesOf(values, provider);
+        if (latest !== null && latest !== values) return;
+        for (const { dir, issue } of directories.values()) {
+          if (!issue) void mirrors.run(provider, dir);
+        }
+      }),
+    );
+  };
+  void readSettings()
+    .then(mirrorAll)
+    .catch((err: unknown) => warn("could not mirror accounts at start", err));
+
   const feeds = new Set<(values: AccountSettings) => void>();
   const removeSettings = settings.subscribe((state) => {
     if (state.status !== "ready") return;
     latest = state.values;
-    mirrorAll(state.values);
+    void mirrorAll(state.values).catch((err: unknown) => warn("could not mirror accounts after a settings change", err));
     for (const push of feeds) push(state.values);
   });
   // Not async: a promise returned here would close the subscription as soon as it settles.
@@ -70,7 +77,10 @@ export default function contribute(server: PluginServerContext) {
 
   registerUsageSources(server, {
     home,
-    addedDirs: async (provider) => addedDirs(await readSettings(), provider),
+    addedDirs: async (provider) => {
+      const directories = await directoriesOf(await readSettings(), provider);
+      return [...directories.values()].filter(({ issue }) => !issue).map(({ dir }) => dir);
+    },
     antigravityLaunch: antigravity.directLaunch,
     antigravityEmail: antigravity.email,
   });
@@ -86,9 +96,17 @@ export default function contribute(server: PluginServerContext) {
     if (recorded !== null && recorded !== account.id) {
       warn(`agent ${request.agentId} is recorded on ${provider} account ${recorded}, which is not configured; using account ${account.id}`);
     }
-    const dir = dirOf(account);
+    const directories = await directoriesOf(values, provider);
+    const directory = directories.get(account.id);
+    if (directory?.issue) throw new Error(directory.issue);
+    const dir = directory?.dir ?? null;
     if (dir && request.purpose === "interactive") await mirrors.run(provider, dir);
-    return { ...request, ...harnesses[provider].launch(request.env, dir, addedDirs(values, provider)) };
+    // Include old launch spellings when clearing an inherited Claude config directory on the primary.
+    const addedDirs = [
+      ...values[provider].added.map((added) => expandHome(added.dir, home)),
+      ...[...directories.values()].map(({ dir }) => dir),
+    ];
+    return { ...request, ...harnesses[provider].launch(request.env, dir, addedDirs) };
   });
 
   // Record the choice before the first open so a change of default cannot separate launch from metadata.
@@ -114,8 +132,12 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(accountInfoRpc, async ({ provider, withUsage }) => {
     const harness = harnesses[provider];
-    const accounts = accountsOf(await readSettings(), provider).map(async (account) => {
-      const dir = dirOf(account);
+    const values = await readSettings();
+    const directories = await directoriesOf(values, provider);
+    const accounts = accountsOf(values, provider).map(async (account) => {
+      const directory = directories.get(account.id);
+      if (directory?.issue) return { id: account.id, email: null, signIn: null, blocked: true, issues: [directory.issue] };
+      const dir = directory?.dir ?? null;
       const email = await harness.email(dir);
       return {
         id: account.id,
@@ -123,6 +145,7 @@ export default function contribute(server: PluginServerContext) {
         // A signed-out login has no usage to show; asking would only cache its error past the sign-in.
         ...(withUsage && email && harness.usage ? { usage: await harness.usage(dir) } : {}),
         signIn: dir ? harness.signInCommand(dir) : null,
+        blocked: false,
         issues: dir ? await mirrors.run(provider, dir) : [],
       };
     });

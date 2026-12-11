@@ -39,13 +39,15 @@ export function AccountList({ theme, provider, settings, current, note, disabled
       {accounts.map((account) => {
         const d = details?.[account.id] ?? null;
         const isCurrent = account.id === current;
+        const blocked = d?.blocked ?? false;
+        const rowDisabled = Boolean(disabled) || (blocked && !isCurrent);
         return (
           <Pressable
             key={account.id}
             accessibilityRole="button"
-            accessibilityState={{ selected: isCurrent, disabled: disabled ?? false }}
-            accessibilityLabel={`${accountName(account)}${d?.email ? `, ${d.email}` : ""}`}
-            disabled={disabled}
+            accessibilityState={{ selected: isCurrent, disabled: rowDisabled }}
+            accessibilityLabel={`${accountName(account)}${d?.email ? `, ${d.email}` : blocked ? ", Directory unavailable" : ""}`}
+            disabled={rowDisabled}
             onPress={() => onPick(account)}
             style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
               flexDirection: "row",
@@ -55,7 +57,7 @@ export function AccountList({ theme, provider, settings, current, note, disabled
               borderWidth: 1,
               borderColor: isCurrent ? accountColor(account) : "transparent",
               backgroundColor: pressed || hovered ? theme.colors.surface2 : "transparent",
-              opacity: disabled && !isCurrent ? 0.6 : 1,
+              opacity: rowDisabled && !isCurrent ? 0.6 : 1,
             })}
           >
             <View style={{ paddingTop: 1 }}>
@@ -71,7 +73,7 @@ export function AccountList({ theme, provider, settings, current, note, disabled
               {d === null && loading ? <Text style={muted}>Loading…</Text> : null}
               {d ? (
                 <Text style={muted} numberOfLines={1}>
-                  {[d.email ?? "Not signed in", d.plan].filter(Boolean).join(" · ")}
+                  {[d.email ?? (blocked ? "Directory unavailable" : "Not signed in"), d.plan].filter(Boolean).join(" · ")}
                 </Text>
               ) : null}
               {d?.usageError ? <Text style={muted}>{d.usageError}</Text> : null}

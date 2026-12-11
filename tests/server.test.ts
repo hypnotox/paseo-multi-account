@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -108,7 +108,7 @@ function start(initial: AccountSettings) {
     },
     info: (provider: string, withUsage = false) =>
       handlers.get(accountInfoRpc.name)?.({ provider, withUsage } as never, {} as never) as Promise<{
-        accounts: { id: string; email: string | null; usage?: unknown; signIn: string | null; issues: string[] }[];
+        accounts: { id: string; email: string | null; usage?: unknown; signIn: string | null; blocked: boolean; issues: string[] }[];
       }>,
     /** Subscribes to the settings feed the way Paseo does: a handler's settled promise closes the subscription. */
     async feed(onEvent: (values: AccountSettings) => void) {
@@ -169,6 +169,22 @@ describe("opening a Claude session", () => {
 
     expect(result?.env.CLAUDE_CONFIG_DIR).toBe(home("elsewhere", "claude-three"));
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(home("elsewhere", "claude-three")));
+  });
+
+  it("refuses to open an account that overlaps the primary, including for history", async () => {
+    const base = configured();
+    const settings = {
+      ...base,
+      claude: { ...base.claude, added: base.claude.added.map((a) => (a.id === "2" ? { ...a, dir: "~/.claude/work" } : a)) },
+    };
+    const { info, open } = start(settings);
+
+    for (const purpose of ["interactive", "history"]) {
+      await expect(open({ provider: "claude", metadata: { claudeAccount: "2" }, purpose })).rejects.toThrow("overlaps");
+    }
+    const { accounts } = await info("claude");
+    expect(accounts[1]).toMatchObject({ signIn: null, blocked: true, issues: [expect.stringContaining("overlaps")] });
+    expect(() => lstatSync(home(".claude", "work"))).toThrow();
   });
 
   it("leaves other providers alone", async () => {
@@ -272,9 +288,43 @@ describe("the usage cards", () => {
 
     expect(await claudeCards()).toEqual([home(".claude2")]);
   });
+  it("leaves out added Claude accounts with directory conflicts", async () => {
+    signInClaude(home(".claude2"));
+    signInClaude(home("elsewhere", "claude-three"));
+    const base = configured();
+    const settings = {
+      ...base,
+      claude: { ...base.claude, added: base.claude.added.map((a) => (a.id === "3" ? { ...a, dir: home(".claude2") } : a)) },
+    };
+    const { claudeCards } = start(settings);
+
+    expect(await claudeCards()).toEqual([]);
+  });
 });
 
 describe("account info", () => {
+  it.each(["absolute path", "symlink"])("reports both accounts that resolve to the same directory through an %s", async (alias) => {
+    const base = configured();
+    const dir = home(".claude2");
+    if (alias === "symlink") {
+      mkdirSync(dir);
+      symlinkSync(dir, home("alias"));
+    }
+    const target = alias === "symlink" ? "~/alias" : dir;
+    const settings = {
+      ...base,
+      claude: { ...base.claude, added: base.claude.added.map((a) => (a.id === "3" ? { ...a, dir: target } : a)) },
+    };
+    const { info, open } = start(settings);
+
+    const { accounts } = await info("claude");
+    for (const account of accounts.slice(1)) {
+      expect(account).toMatchObject({ signIn: null, blocked: true, issues: [expect.stringContaining("same directory")] });
+      await expect(open({ provider: "claude", metadata: { claudeAccount: account.id } })).rejects.toThrow("same directory");
+    }
+    expect(() => lstatSync(join(dir, "settings.json"))).toThrow();
+  });
+
   it("reports each account's login, the sign-in command of an added one, and what its directory cannot share", async () => {
     mkdirSync(home(".claude2"));
     writeFileSync(home(".claude2", ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "two@example.com" } }));
@@ -288,8 +338,9 @@ describe("account info", () => {
       ["2", "two@example.com"],
       ["3", null],
     ]);
-    expect(accounts[0]).toMatchObject({ signIn: null, issues: [] });
-    expect(accounts[2]?.signIn).toContain(home("elsewhere", "claude-three"));
+    expect(accounts[0]).toMatchObject({ signIn: null, blocked: false, issues: [] });
+    expect(accounts[1]?.blocked).toBe(false);
+    expect(accounts[2]).toMatchObject({ blocked: false, signIn: expect.stringContaining(home("elsewhere", "claude-three")) });
     // Account 2 keeps its own settings.json, which is reported, and gets the primary's shared profile keys.
     expect(accounts[1]?.issues).toHaveLength(1);
     expect(accounts[1]?.issues[0]).toContain(home(".claude2", "settings.json"));

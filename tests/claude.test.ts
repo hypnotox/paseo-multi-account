@@ -41,4 +41,15 @@ describe("the Claude mirror", () => {
 
     expect(JSON.parse(readFileSync(home(".claude2", ".claude.json"), "utf8"))).toMatchObject({ userID: "two", theme: "dark" });
   });
+
+  it("leaves the profile untouched when the account overlaps the primary directory", async () => {
+    const account = home(".claude", "overlap");
+    const profile = join(account, ".claude.json");
+    mkdirSync(account, { recursive: true });
+    writeFileSync(home(".claude.json"), '{"theme":"dark"}');
+    writeFileSync(profile, '{"theme":"light"}');
+
+    expect(await claudeHarness(temp.dir).mirror(account)).toEqual([expect.stringContaining("overlaps")]);
+    expect(readFileSync(profile, "utf8")).toBe('{"theme":"light"}');
+  });
 });

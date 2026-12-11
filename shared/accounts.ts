@@ -195,9 +195,10 @@ export type AccountUsage = z.infer<typeof accountUsage>;
  * - `email`: the signed-in login; null when signed out or unknown.
  * - `usage`: only for a signed-in Antigravity account, whose Paseo usage report is refreshed by hand. For Claude the
  *   client reads Paseo's report, which names each login "Claude (<email>)".
- * - `signIn`: the shell command that signs an added account in; null for the primary.
- * - `issues`: what the added account's directory cannot share with the primary's; empty for the
- *   primary. Asking mirrors the directory again, as opening a session on the account does.
+ * - `signIn`: the shell command that signs an added account in. Null for the primary or a blocked account.
+ * - `blocked`: true when the account's directory conflicts with another account's and cannot be used.
+ * - `issues`: directory conflicts or entries the added account cannot share with the primary. Asking mirrors
+ *   an available directory again, as opening a session on the account does.
  */
 export const accountInfoRpc = defineRpc({
   name: "accounts.info",
@@ -213,6 +214,7 @@ export const accountInfoRpc = defineRpc({
         email: z.string().nullable(),
         usage: accountUsage.optional(),
         signIn: z.string().nullable(),
+        blocked: z.boolean().default(false),
         issues: z.array(z.string()),
       }),
     ),

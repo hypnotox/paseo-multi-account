@@ -54,7 +54,7 @@ Account 1 is the source. The plugin links the added account's directory to it wh
 
 - **Change configuration on account 1.** A change through a link is a change to account 1 and reaches every account. MCP servers, project trust and preferences in an added account's `.claude.json` are replaced by account 1's at the next mirror.
 - **A directory that already has content keeps it, with one exception.** Where a link belongs, the plugin leaves a file or a non-empty directory of the account and lists it under **Not fully mirrored** on the account's card; move the content to account 1 and delete it to share. **The exception:** the harnesses rewrite some files by renaming, which turns a link into a copy, so the plugin replaces a regular file there by the link without asking. These are Claude's `plugins/installed_plugins.json`, `known_marketplaces.json` and `blocklist.json`, and Antigravity's `antigravity-cli/settings.json` and `history.jsonl`. If you add a directory that was a login of its own before, back these files up first.
-- **An account directory may not overlap account 1's.**
+- **Each login of a provider needs its own directory.** The plugin blocks an added account if its directory overlaps account 1's or resolves to the same directory as another added account. The Accounts page shows the conflict. Remove the conflicting entry and add it again with a directory of its own.
 
 To mirror from a terminal, for example in a script after an update, run the command from the plugin's folder (`paseo plugin ls` shows it). It needs Node 22.18 or newer and no installed dependencies, prints what it could not share, and exits 1 in that case:
 
