@@ -5,7 +5,7 @@
 ## Layout
 
 - `index.server.ts`: composition root in the daemon. Registers the settings, the lifecycle hooks, the RPCs and the usage sources.
-- `shared/accounts.ts`: settings schema, the account model (`accountsOf`, `resolveAccount`, `newAccount`), RPC contracts and metadata keys. Both sides use it; it may not import Node built-ins.
+- `shared/accounts.ts`: settings schema, the account model (`accountsOf`, `resolveAccount`, `newAccount`), the name the apps show for an account (`accountName`: its label, else "Account N"; build that name nowhere else), RPC contracts and metadata keys. Both sides use it; it may not import Node built-ins.
 - `server/harness.ts`: the `AccountHarness` interface. `server/claude.ts` and `server/antigravity.ts` implement it: how a launch selects an account, what the mirror shares, how to read the login and sign in.
 - `server/mirror.ts`: the link rules. `server/claude-profile.ts`: the `.claude.json` merge. `server/mirror-runner.ts`: one mirror run per directory at a time, never failing an open.
 - `scripts/mirror.ts`: the same mirror as a terminal command, run by plain Node. For that, `server/` imports its own modules with `.ts` specifiers and the harness modules import only Node built-ins and types.

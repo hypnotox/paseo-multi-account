@@ -26,15 +26,17 @@ Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop
 
 Account 1 of each provider is the login the harness already has: `~/.claude` for Claude, `~/.gemini` for Antigravity. Every further account gets a directory of its own.
 
-1. Open *Settings → Plugins → Accounts*. Under the provider, check **New account directory** (by default a sibling such as `~/.claude2`) and press **Add**. The plugin creates the directory and links it to account 1.
+1. Open *Settings → Plugins → Accounts*. Under the provider, check **New account directory** (by default a sibling such as `~/.claude2`), optionally type a **New account label**, and press **Add**. The plugin creates the directory and links it to account 1.
 2. The new account shows **Sign in** with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
 3. Press **Refresh**. The account now shows its email.
 
-The same screen sets each provider's default account and each account's colour, and removes an account. Removing leaves its directory on disk; sessions recorded on it continue on the default account.
+The same screen sets each provider's default account and each account's label and colour, and removes an account. Removing leaves its directory on disk; sessions recorded on it continue on the default account.
+
+An account shows as its number, such as **Account 2**, unless you give it a label of up to 24 characters, such as **Work**. Every account, account 1 included, has a section on that screen: type the label into its **Label** field. It is saved as you type, and an empty field removes it. A label can change at any time; an account's number and directory stay fixed. The settings keep the number next to a label, because this README and the session metadata name accounts by number.
 
 ## Use
 
-- **New session:** the composer toolbar of a Claude or Antigravity draft shows the account, such as **Account 2**. Press it to see every account with email, plan and usage, and pick one before the first message. On a phone, open the composer's overflow sheet and pick the account's number there.
+- **New session:** the composer toolbar of a Claude or Antigravity draft shows the account, such as **Account 2** or its label. Press it to see every account with email, plan and usage, and pick one before the first message. On a phone, open the composer's overflow sheet and pick the account there by its label, or by its number when it has none.
 - **Running session:** a pill above the input shows the session's account. Press it and pick another account to move the session; the plugin reopens it and the conversation continues. Stop a running turn first.
 - **Default account:** a session created without a pick records its provider's default and keeps it, even if the default changes later.
 - **Usage:** Paseo's usage modal shows a card per account. Antigravity cards load only on **Refresh**, like Paseo's own.
@@ -66,13 +68,14 @@ node scripts/mirror.ts antigravity ~/.gemini2
 - **Claude:** a session on an added account starts with `CLAUDE_CONFIG_DIR` set to the account's directory.
 - **Antigravity:** a session on an added account starts as `agy --gemini_dir=<directory>` with `SSH_CONNECTION` set to `127.0.0.1 0 127.0.0.1 0`. The OS keyring holds only account 1's login, and with an SSH variable set `agy` signs in from a token file in its data directory instead. Shell commands of such a session inherit the variable, so a tool that behaves differently over SSH does so there.
 
-The session's account is stored in its metadata under `claudeAccount` or `antigravityAccount`.
+The session's account is stored in its metadata under `claudeAccount` or `antigravityAccount`, as its number whatever its label.
 
 With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), a handoff successor starts on its predecessor's account.
 
 ## Limits
 
 - Account 1 is always the harness's default directory. A primary login in a custom `CLAUDE_CONFIG_DIR` is not supported.
+- Labels do not reach Paseo's usage modal, which names a card by its login's email.
 - A new account takes the lowest free number. Sessions recorded on a removed account run on the default account, and on an account added later under the same number.
 - Paseo's own Claude usage card also shows the login of an open session. While a session runs on an added account, the plugin hides its own card for that account; after a plugin reload the same login can show twice until the session's next turn.
 

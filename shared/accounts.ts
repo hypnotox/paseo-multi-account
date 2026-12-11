@@ -33,24 +33,55 @@ export const COLOR_NAMES = Object.keys(COLORS) as [ColorName, ...ColorName[]];
  */
 export const PRIMARY_ACCOUNT = "1";
 
-/** Account ids are the numbers the apps show: "Account 2". */
+/** Account ids are the numbers the apps show for an account without a label: "Account 2". */
 const accountId = z.string().regex(/^[1-9][0-9]*$/);
 
-const addedAccount = z.object({
-  id: accountId.refine((id) => id !== PRIMARY_ACCOUNT, "The primary account's id is taken"),
-  color: z.enum(COLOR_NAMES),
-  /** The account's own directory on the host, absolute or under the home directory as `~/…`. */
-  dir: z
-    .string()
-    .trim()
-    .regex(/^(~\/|\/)./, "Use an absolute path or one that starts with ~/"),
-});
+/** The longest label, in characters. */
+export const LABEL_MAX_LENGTH = 24;
+
+/**
+ * The name the user gives an account, such as "Work". Labels need not be unique. A blank one means
+ * no label: it parses to none, and `withoutUndefined` on the object then drops the key, so a stored
+ * label is never empty.
+ */
+const accountLabel = z
+  .string()
+  .trim()
+  .max(LABEL_MAX_LENGTH, `A label has at most ${LABEL_MAX_LENGTH} characters`)
+  .transform((label) => (label === "" ? undefined : label))
+  .optional();
+
+/** Why the text cannot be an account's label, in the words a save of it is refused with; null when it can. */
+export function labelProblem(text: string): string | null {
+  const parsed = accountLabel.safeParse(text);
+  return parsed.success ? null : (parsed.error.issues[0]?.message ?? "Invalid label.");
+}
+
+/** Drops the keys without a value: Paseo keeps parsed settings only as plain JSON, which has no `undefined`. */
+function withoutUndefined<Values extends object>(values: Values): Values {
+  // Only an optional key parses to undefined, so the object without it is still a `Values`.
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)) as Values;
+}
+
+const addedAccount = z
+  .object({
+    id: accountId.refine((id) => id !== PRIMARY_ACCOUNT, "The primary account's id is taken"),
+    label: accountLabel,
+    color: z.enum(COLOR_NAMES),
+    /** The account's own directory on the host, absolute or under the home directory as `~/…`. */
+    dir: z
+      .string()
+      .trim()
+      .regex(/^(~\/|\/)./, "Use an absolute path or one that starts with ~/"),
+  })
+  .transform(withoutUndefined);
 export type AddedAccount = z.infer<typeof addedAccount>;
 
 const providerSettings = z
   .object({
     /** New sessions start on it; the primary account when the id is no longer configured. */
     defaultAccount: accountId.default(PRIMARY_ACCOUNT),
+    primaryLabel: accountLabel,
     primaryColor: z.enum(COLOR_NAMES).default("orange"),
     added: z
       .array(addedAccount)
@@ -58,6 +89,7 @@ const providerSettings = z
       .refine((added) => new Set(added.map((account) => account.id)).size === added.length, "Account ids must be unique")
       .refine((added) => new Set(added.map((account) => account.dir)).size === added.length, "Each account needs its own directory"),
   })
+  .transform(withoutUndefined)
   .prefault({});
 
 export const accountSettings = defineSettings({
@@ -74,18 +106,22 @@ export const DEFAULT_SETTINGS: AccountSettings = accountSettings.schema.parse({}
 /** One login of a provider. */
 export interface Account {
   readonly id: string;
+  /** The name the user gave the account; null when it has none. */
+  readonly label: string | null;
   readonly color: ColorName;
   /** The account's own directory as configured; null for the primary account. */
   readonly dir: string | null;
 }
 
 function primaryOf(settings: AccountSettings, provider: Provider): Account {
-  return { id: PRIMARY_ACCOUNT, color: settings[provider].primaryColor, dir: null };
+  const { primaryLabel, primaryColor } = settings[provider];
+  return { id: PRIMARY_ACCOUNT, label: primaryLabel ?? null, color: primaryColor, dir: null };
 }
 
 /** The provider's accounts, the primary first. */
 export function accountsOf(settings: AccountSettings, provider: Provider): Account[] {
-  return [primaryOf(settings, provider), ...settings[provider].added];
+  const added = settings[provider].added.map(({ id, label, color, dir }) => ({ id, label: label ?? null, color, dir }));
+  return [primaryOf(settings, provider), ...added];
 }
 
 /** The account new sessions of the provider start on. */
@@ -107,7 +143,13 @@ export function hasChoice(settings: AccountSettings, provider: Provider): boolea
   return settings[provider].added.length > 0;
 }
 
-export const accountLabel = (id: string) => `Account ${id}`;
+/**
+ * The name the apps show for an account: its label, or "Account 2" by its number without one.
+ * The only place that names an account.
+ */
+export function accountName(account: Pick<Account, "id" | "label">): string {
+  return account.label ?? `Account ${account.id}`;
+}
 
 export function accountColor(account: Account): string {
   return COLORS[account.color].hex;
@@ -124,7 +166,7 @@ const NEW_ACCOUNT_COLORS: readonly ColorName[] = ["blue", "green", "purple", "te
 
 /**
  * A new added account for the provider: the lowest free number, a colour none of its accounts
- * uses yet, and a directory beside the harness's own, such as `~/.claude2`.
+ * uses yet, and a directory beside the harness's own, such as `~/.claude2`. It has no label.
  */
 export function newAccount(settings: AccountSettings, provider: Provider): AddedAccount {
   const accounts = accountsOf(settings, provider);

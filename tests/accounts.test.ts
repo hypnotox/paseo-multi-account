@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   type AccountSettings,
+  accountName,
   accountSettings,
   accountsOf,
   DEFAULT_SETTINGS,
   defaultAccount,
   hasChoice,
+  labelProblem,
   newAccount,
   PRIMARY_ACCOUNT,
   resolveAccount,
@@ -27,7 +29,7 @@ const settings: AccountSettings = accountSettings.schema.parse({
 
 describe("settings", () => {
   it("start with only the primary account of each provider", () => {
-    expect(accountsOf(DEFAULT_SETTINGS, "claude")).toEqual([{ id: PRIMARY_ACCOUNT, color: "orange", dir: null }]);
+    expect(accountsOf(DEFAULT_SETTINGS, "claude")).toEqual([{ id: PRIMARY_ACCOUNT, color: "orange", dir: null, label: null }]);
     expect(hasChoice(DEFAULT_SETTINGS, "antigravity")).toBe(false);
   });
 
@@ -51,7 +53,7 @@ describe("settings", () => {
 describe("accounts", () => {
   it("list the primary first, then the added ones", () => {
     expect(accountsOf(settings, "claude").map((account) => account.id)).toEqual(["1", "2", "3"]);
-    expect(accountsOf(settings, "claude")[0]).toEqual({ id: "1", color: "green", dir: null });
+    expect(accountsOf(settings, "claude")[0]).toEqual({ id: "1", color: "green", dir: null, label: null });
   });
 
   it("resolve a session to its recorded account, or to the default without a usable record", () => {
@@ -73,5 +75,76 @@ describe("accounts", () => {
     expect(newAccount(DEFAULT_SETTINGS, "antigravity").dir).toBe("~/.gemini2");
     const gap: AccountSettings = { ...settings, claude: { ...settings.claude, added: settings.claude.added.slice(1) } };
     expect(newAccount(gap, "claude").id).toBe("2");
+  });
+});
+
+describe("labels", () => {
+  /** Claude's primary account and its account 2, each with the given label when one is passed. */
+  const labelled = (primaryLabel?: string, label?: string) =>
+    parse({
+      claude: {
+        ...(primaryLabel === undefined ? {} : { primaryLabel }),
+        added: [{ id: "2", color: "blue", dir: "~/.claude2", ...(label === undefined ? {} : { label }) }],
+      },
+    });
+  const names = (values: AccountSettings) => accountsOf(values, "claude").map(accountName);
+
+  it("are optional: an account without one is named by its number", () => {
+    // `settings` is a document from before labels existed.
+    expect(accountsOf(settings, "claude").map((account) => account.label)).toEqual([null, null, null]);
+    expect(names(settings)).toEqual(["Account 1", "Account 2", "Account 3"]);
+  });
+
+  it("name the primary and the added accounts, trimmed", () => {
+    const parsed = labelled("  Personal ", " Work\t");
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(accountsOf(parsed.data, "claude").map((account) => account.label)).toEqual(["Personal", "Work"]);
+    expect(names(parsed.data)).toEqual(["Personal", "Work"]);
+    expect(accountName(resolveAccount(parsed.data, "claude", "2"))).toBe("Work");
+    expect(accountName(defaultAccount(parsed.data, "claude"))).toBe("Personal");
+    // The other provider's accounts keep their own names.
+    expect(accountsOf(parsed.data, "antigravity").map(accountName)).toEqual(["Account 1"]);
+  });
+
+  it("mean none when empty or blank, and are then not stored", () => {
+    for (const blank of ["", "   ", "\n\t"]) {
+      const parsed = labelled(blank, blank);
+      expect(parsed.success).toBe(true);
+      if (!parsed.success) return;
+      expect(parsed.data.claude).not.toHaveProperty("primaryLabel");
+      expect(parsed.data.claude.added[0]).not.toHaveProperty("label");
+      // Paseo keeps parsed settings only when they are plain JSON, which has no undefined value.
+      expect(JSON.parse(JSON.stringify(parsed.data))).toStrictEqual(parsed.data);
+      expect(names(parsed.data)).toEqual(["Account 1", "Account 2"]);
+    }
+  });
+
+  it("have at most 24 characters after trimming", () => {
+    const longest = "x".repeat(24);
+    expect(labelled(longest, `  ${longest}  `).success).toBe(true);
+    expect(labelled(`${longest}x`).success).toBe(false);
+    expect(labelled(undefined, `${longest}x`).success).toBe(false);
+  });
+
+  it("report why a typed label cannot be saved, by the settings' own rule", () => {
+    const longest = "x".repeat(24);
+    for (const text of ["", "  ", "Work", "Work ", ` ${longest} `]) expect(labelProblem(text)).toBeNull();
+    const problem = labelProblem(`${longest}x`);
+    expect(problem).toBe("A label has at most 24 characters");
+    // The same text is refused, with the same message, when it is saved.
+    const refused = labelled(`${longest}x`);
+    expect(refused.success ? null : refused.error.issues[0]?.message).toBe(problem);
+  });
+
+  it("need not be unique", () => {
+    expect(labelled("Work", "Work").success).toBe(true);
+  });
+
+  it("are not proposed for a new account", () => {
+    const parsed = labelled("Personal", "Work");
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(newAccount(parsed.data, "claude")).toStrictEqual({ id: "3", color: "green", dir: "~/.claude3" });
   });
 });

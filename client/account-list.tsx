@@ -8,7 +8,7 @@ import {
   type AccountSettings,
   accountColor,
   accountInfoRpc,
-  accountLabel,
+  accountName,
   accountsOf,
   CLAUDE_USAGE_SOURCE,
   defaultAccount,
@@ -174,7 +174,7 @@ export function AccountList({ theme, provider, settings, current, note, disabled
             key={account.id}
             accessibilityRole="button"
             accessibilityState={{ selected: isCurrent, disabled: disabled ?? false }}
-            accessibilityLabel={`${accountLabel(account.id)}${d?.email ? `, ${d.email}` : ""}`}
+            accessibilityLabel={`${accountName(account)}${d?.email ? `, ${d.email}` : ""}`}
             disabled={disabled}
             onPress={() => onPick(account)}
             style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
@@ -193,7 +193,7 @@ export function AccountList({ theme, provider, settings, current, note, disabled
             </View>
             <View style={{ flex: 1, gap: 2 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>{accountLabel(account.id)}</Text>
+                <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>{accountName(account)}</Text>
                 {defaultId === account.id ? <Text style={muted}>default</Text> : null}
                 <View style={{ flex: 1 }} />
                 {isCurrent ? <Icon name="Check" size={14} color={theme.colors.foreground} /> : null}

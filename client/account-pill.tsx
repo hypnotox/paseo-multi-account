@@ -14,7 +14,7 @@ import {
   type Account,
   type AccountSettings,
   accountColor,
-  accountLabel,
+  accountName,
   accountSettings,
   accountSettingsFeed,
   DEFAULT_SETTINGS,
@@ -43,6 +43,8 @@ interface PillSpec {
   provider: Provider;
   /** The id of the account the session runs on. */
   account: string;
+  /** The account's name, which the pill shows. */
+  name: string;
 }
 
 interface Entry {
@@ -60,7 +62,7 @@ function AccountPillIcon({ spec, size }: { spec: PillSpec; size: number }) {
 function pillButton(spec: PillSpec) {
   return {
     title: `${PROVIDER_LABEL[spec.provider]} account`,
-    label: accountLabel(spec.account),
+    label: spec.name,
     icon: ({ size }: PluginButtonIconProps) => <AccountPillIcon spec={spec} size={size} />,
   };
 }
@@ -83,7 +85,7 @@ export function startPills(client: PluginClientContext): () => void {
   const specOf = (agent: AgentSnapshot): PillSpec | null => {
     if (!agent.workspaceId || !isAccountProvider(agent.provider) || !hasChoice(settings, agent.provider)) return null;
     const account = resolveAccount(settings, agent.provider, recordedAccount(agent.metadata, agent.provider));
-    return { workspaceId: agent.workspaceId, provider: agent.provider, account: account.id };
+    return { workspaceId: agent.workspaceId, provider: agent.provider, account: account.id, name: accountName(account) };
   };
 
   const place = (agent: AgentSnapshot) => {
@@ -91,7 +93,7 @@ export function startPills(client: PluginClientContext): () => void {
     const existing = entries.get(agent.id);
     if (!spec) return remove(agent.id);
     if (existing && existing.spec.workspaceId === spec.workspaceId) {
-      if (existing.spec.provider !== spec.provider || existing.spec.account !== spec.account) {
+      if (existing.spec.provider !== spec.provider || existing.spec.account !== spec.account || existing.spec.name !== spec.name) {
         existing.registration.update(pillButton(spec));
         existing.spec = spec;
       }
@@ -168,7 +170,7 @@ function AccountPopover(props: PluginButtonContentProps) {
   const settings = settingsState.status === "ready" ? settingsState.values : DEFAULT_SETTINGS;
   const paseo = usePaseo();
   const toast = useToast();
-  const [switching, setSwitching] = useState<string | null>(null);
+  const [switching, setSwitching] = useState<Account | null>(null);
   if (!agent || !isAccountProvider(agent.provider)) return <Loading />;
 
   const provider = agent.provider;
@@ -178,7 +180,7 @@ function AccountPopover(props: PluginButtonContentProps) {
 
   const pick = (target: Account) => {
     if (target.id === current || switching) return props.close();
-    setSwitching(target.id);
+    setSwitching(target);
     const handle = paseo.agents.ref(agent.id);
     (async () => {
       await handle.setMetadata({ [key]: target.id });
@@ -189,7 +191,7 @@ function AccountPopover(props: PluginButtonContentProps) {
         await handle.setMetadata({ [key]: current }).catch(() => {});
         throw err;
       }
-      toast.show(`Session moved to account ${target.id}.`);
+      toast.show(`Session moved to ${accountName(target)}.`);
       props.close();
     })().catch((err: unknown) => {
       setSwitching(null);
@@ -200,7 +202,7 @@ function AccountPopover(props: PluginButtonContentProps) {
   const note = running
     ? "Stop the running turn to switch accounts."
     : switching
-      ? `Moving to account ${switching}…`
+      ? `Moving to ${accountName(switching)}…`
       : "Switching reopens the session; the conversation continues.";
   return (
     <AccountList

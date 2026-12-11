@@ -6,7 +6,7 @@ import {
   ACCOUNT_KEY,
   type Account,
   accountColor,
-  accountLabel,
+  accountName,
   accountSettings,
   accountsOf,
   DEFAULT_SETTINGS,
@@ -22,8 +22,8 @@ import { AccountList } from "./account-list";
  * The account chip of a Claude or Antigravity draft: pressing it opens the account list, and
  * picking one sets the account the new session starts on. On a phone the item is a row in the
  * composer's overflow sheet and lives only while the sheet is open, so it offers the accounts
- * inline there instead of opening a dialog. Running sessions show the account as a pill. A
- * provider with only its primary account shows nothing.
+ * inline there, each by its label or else its bare number, instead of opening a dialog. Running
+ * sessions show the account as a pill. A provider with only its primary account shows nothing.
  */
 export function AccountChip({ theme, layout }: PluginComposerItemProps) {
   const composer = useComposer();
@@ -36,7 +36,7 @@ export function AccountChip({ theme, layout }: PluginComposerItemProps) {
   if (composer.context === "agent" || !isAccountProvider(provider) || !hasChoice(settings, provider)) return null;
 
   const account = resolveAccount(settings, provider, recordedAccount(composer.agent.metadata, provider));
-  const label = accountLabel(account.id);
+  const label = accountName(account);
 
   const pick = (target: Account) => {
     setOpen(false);
@@ -57,7 +57,7 @@ export function AccountChip({ theme, layout }: PluginComposerItemProps) {
               key={option.id}
               accessibilityRole="radio"
               accessibilityState={{ selected }}
-              accessibilityLabel={accountLabel(option.id)}
+              accessibilityLabel={accountName(option)}
               onPress={() => pick(option)}
               style={{
                 flexDirection: "row",
@@ -74,7 +74,7 @@ export function AccountChip({ theme, layout }: PluginComposerItemProps) {
               <View accessibilityElementsHidden importantForAccessibility="no">
                 <Icon name="UserRound" size={14} color={accountColor(option)} />
               </View>
-              <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option.id}</Text>
+              <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option.label ?? option.id}</Text>
             </Pressable>
           );
         })}
