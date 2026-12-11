@@ -1,20 +1,24 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AccountChip } from "./client/account-chip";
 import { startPills } from "./client/account-pill";
-import { AccountSettingsScreen } from "./client/settings-screen";
+import { ACCOUNTS_SCREEN, AccountsScreen, AccountsSidebarItem } from "./client/accounts-screen";
 
 export default function contribute(client: PluginClientContext) {
-  const stopPills = startPills(client);
-  const removeItem = client.addComposerItem({ id: "account", Component: AccountChip });
-  const removeScreen = client.addSettingsScreen({
-    id: "accounts",
-    title: "Accounts",
-    icon: "Users",
-    Component: AccountSettingsScreen,
-  });
+  const cleanups = [
+    startPills(client),
+    client.addComposerItem({ id: "account", Component: AccountChip }),
+    client.addScreen({ id: ACCOUNTS_SCREEN, title: "Accounts", Component: AccountsScreen }),
+    client.addSidebarFooterItem({ id: "accounts", title: "Accounts", Component: AccountsSidebarItem }),
+    client.addCommandCenterItem({
+      id: "open-accounts",
+      title: "Open accounts",
+      icon: "Users",
+      keywords: ["accounts", "login", "sign in", "usage", "claude", "antigravity"],
+      context: "global",
+      onSelect: (context) => context.openScreen({ screenId: ACCOUNTS_SCREEN }),
+    }),
+  ];
   return () => {
-    void removeItem();
-    void removeScreen();
-    stopPills();
+    for (const cleanup of cleanups.reverse()) void cleanup();
   };
 }

@@ -1,0 +1,127 @@
+import type { PluginHostProps } from "@getpaseo/plugin/client";
+import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
+import type { ReactNode } from "react";
+import { Platform, Pressable, Text, View } from "react-native";
+
+export type Theme = PluginHostProps["theme"];
+
+export const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
+
+/** Hex colour with an alpha byte, for tints of an account colour (always hex, unlike theme colours). */
+export const tint = (hex: string, alpha: string) => `${hex}${alpha}`;
+
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
+
+interface ButtonProps {
+  theme: Theme;
+  label: string;
+  /** A Lucide icon name shown before the label. */
+  icon?: string;
+  variant?: ButtonVariant;
+  /** Shows only the icon; the label stays the accessible name. */
+  iconOnly?: boolean;
+  disabled?: boolean;
+  onPress(): void;
+}
+
+export function Button({ theme, label, icon, variant = "secondary", iconOnly = false, disabled = false, onPress }: ButtonProps) {
+  const { colors } = theme;
+  const fill: Record<ButtonVariant, { background: string; hover: string; border: string; text: string }> = {
+    primary: { background: colors.accent, hover: colors.accent, border: colors.accent, text: colors.accentForeground },
+    secondary: { background: colors.surface1, hover: colors.surface2, border: colors.border, text: colors.foreground },
+    ghost: { background: "transparent", hover: colors.surface2, border: "transparent", text: colors.foreground },
+    danger: { background: colors.statusDanger, hover: colors.statusDanger, border: colors.statusDanger, text: "#FFFFFF" },
+  };
+  const style = fill[variant];
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) => ({
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 6,
+        paddingHorizontal: 10,
+        paddingVertical: 6,
+        borderRadius: 7,
+        borderWidth: 1,
+        borderColor: style.border,
+        backgroundColor: hovered || pressed ? style.hover : style.background,
+        opacity: disabled ? 0.5 : pressed && (variant === "primary" || variant === "danger") ? 0.85 : 1,
+      })}
+    >
+      {icon ? <Icon name={icon} size={14} color={style.text} /> : null}
+      {icon && iconOnly ? null : <Text style={{ color: style.text, fontSize: 13, fontWeight: "500" }}>{label}</Text>}
+    </Pressable>
+  );
+}
+
+/**
+ * A tinted box inside a card for something that needs the user: a sign-in, a mirror problem. The
+ * colour may be a theme colour in any CSS format, so the tint is a layer with opacity, not a hex alpha.
+ */
+export function Notice({ theme, color, icon, children }: { theme: Theme; color: string; icon: string; children: ReactNode }) {
+  return (
+    <View style={{ borderRadius: 8, borderWidth: 1, borderColor: theme.colors.border, overflow: "hidden" }}>
+      <View style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, backgroundColor: color, opacity: 0.1 }} />
+      <View style={{ position: "absolute", top: 0, bottom: 0, left: 0, width: 3, backgroundColor: color }} />
+      <View style={{ flexDirection: "row", gap: 10, padding: 12, paddingLeft: 14 }}>
+        <View style={{ paddingTop: 1 }}>
+          <Icon name={icon} size={16} color={color} />
+        </View>
+        <View style={{ flex: 1, gap: 8 }}>{children}</View>
+      </View>
+    </View>
+  );
+}
+
+interface TextFieldProps {
+  theme: Theme;
+  label: string;
+  value: string;
+  onChangeText(text: string): void;
+  placeholder?: string;
+  hint?: string;
+  error?: string | null;
+  disabled?: boolean;
+  monospace?: boolean;
+}
+
+/** A labelled single-line input with a hint, or the error in its place. */
+export function TextField({ theme, label, value, onChangeText, placeholder, hint, error, disabled, monospace }: TextFieldProps) {
+  const { colors } = theme;
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "500" }}>{label}</Text>
+      <TextInput
+        accessibilityLabel={label}
+        value={value}
+        onChangeText={onChangeText}
+        placeholder={placeholder}
+        placeholderTextColor={colors.foregroundMuted}
+        editable={!disabled}
+        autoCapitalize="none"
+        autoCorrect={false}
+        style={{
+          color: colors.foreground,
+          backgroundColor: colors.surface0,
+          borderWidth: 1,
+          borderColor: error ? colors.statusDanger : colors.border,
+          borderRadius: 7,
+          paddingHorizontal: 10,
+          paddingVertical: 8,
+          fontSize: 14,
+          fontFamily: monospace ? MONOSPACE : undefined,
+        }}
+      />
+      {error ? (
+        <Text style={{ color: colors.statusDanger, fontSize: 12 }}>{error}</Text>
+      ) : hint ? (
+        <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{hint}</Text>
+      ) : null}
+    </View>
+  );
+}

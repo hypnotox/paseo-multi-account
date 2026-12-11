@@ -26,13 +26,13 @@ Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop
 
 Account 1 of each provider is the login the harness already has: `~/.claude` for Claude, `~/.gemini` for Antigravity. Every further account gets a directory of its own.
 
-1. Open *Settings → Plugins → Accounts*. Under the provider, check **New account directory** (by default a sibling such as `~/.claude2`), optionally type a **New account label**, and press **Add**. The plugin creates the directory and links it to account 1.
-2. The new account shows **Sign in** with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
-3. Press **Refresh**. The account now shows its email.
+1. Open **Accounts** at the foot of the sidebar, or *Open accounts* in the Command Center. Under the provider, press **Add account**, optionally type a **Label**, check the **Directory** (by default a sibling such as `~/.claude2`), and press **Add account 2**. The plugin creates the directory and links it to account 1.
+2. The new account's card shows a sign-in notice with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
+3. Press **Refresh**. The card now shows the account's email and usage.
 
-The same screen sets each provider's default account and each account's label and colour, and removes an account. Removing leaves its directory on disk; sessions recorded on it continue on the default account.
+On the same page, **Make default** on a card sets the provider's default account, and **Edit** sets an account's label and colour or removes it. Removing leaves its directory on disk; sessions recorded on it continue on the default account.
 
-An account shows as its number, such as **Account 2**, unless you give it a label of up to 24 characters, such as **Work**. Every account, account 1 included, has a section on that screen: type the label into its **Label** field. It is saved as you type, and an empty field removes it. A label can change at any time; an account's number and directory stay fixed. The settings keep the number next to a label, because this README and the session metadata name accounts by number.
+An account shows as its number, such as **Account 2**, unless you give it a label of up to 24 characters, such as **Work**. Every account, account 1 included, has a card on the Accounts page: press **Edit**, type the label, and press **Save**; an empty label removes it. A label can change at any time; an account's number and directory stay fixed. The page keeps the number next to a label, because this README and the session metadata name accounts by number.
 
 ## Use
 
@@ -45,7 +45,7 @@ A provider with only account 1 shows no chip and no pill.
 
 ## What an added account shares
 
-Account 1 is the source. The plugin links the added account's directory to it when the account is added, when the plugin starts or its settings change, each time a session opens on the account, and when the account list or **Refresh** asks for the accounts' state.
+Account 1 is the source. The plugin links the added account's directory to it when the account is added, when the plugin starts or its settings change, each time a session opens on the account, and when the account list, the Accounts page or its **Refresh** asks for the accounts' state.
 
 | | Shared with account 1 | The account's own |
 |---|---|---|
@@ -53,7 +53,7 @@ Account 1 is the source. The plugin links the added account's directory to it wh
 | **Antigravity** | `config/` (settings, instructions, MCP servers, plugins, projects); in `antigravity-cli/`: `brain/`, `conversations/`, `annotations/`, `implicit/`, `presence/`, `mcp/`, `plugin_data/`, `settings.json`, `history.jsonl` | the sign-in token, logs, caches, summary databases, updater and daemon state |
 
 - **Change configuration on account 1.** A change through a link is a change to account 1 and reaches every account. MCP servers, project trust and preferences in an added account's `.claude.json` are replaced by account 1's at the next mirror.
-- **A directory that already has content keeps it, with one exception.** Where a link belongs, the plugin leaves a file or a non-empty directory of the account and lists it under **Not fully mirrored** in the settings; move the content to account 1 and delete it to share. **The exception:** the harnesses rewrite some files by renaming, which turns a link into a copy, so the plugin replaces a regular file there by the link without asking. These are Claude's `plugins/installed_plugins.json`, `known_marketplaces.json` and `blocklist.json`, and Antigravity's `antigravity-cli/settings.json` and `history.jsonl`. If you add a directory that was a login of its own before, back these files up first.
+- **A directory that already has content keeps it, with one exception.** Where a link belongs, the plugin leaves a file or a non-empty directory of the account and lists it under **Not fully mirrored** on the account's card; move the content to account 1 and delete it to share. **The exception:** the harnesses rewrite some files by renaming, which turns a link into a copy, so the plugin replaces a regular file there by the link without asking. These are Claude's `plugins/installed_plugins.json`, `known_marketplaces.json` and `blocklist.json`, and Antigravity's `antigravity-cli/settings.json` and `history.jsonl`. If you add a directory that was a login of its own before, back these files up first.
 - **An account directory may not overlap account 1's.**
 
 To mirror from a terminal, for example in a script after an update, run the command from the plugin's folder (`paseo plugin ls` shows it). It needs Node 22.18 or newer and no installed dependencies, prints what it could not share, and exits 1 in that case:

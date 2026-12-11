@@ -10,7 +10,7 @@
 - `server/mirror.ts`: the link rules. `server/claude-profile.ts`: the `.claude.json` merge. `server/mirror-runner.ts`: one mirror run per directory at a time, never failing an open.
 - `scripts/mirror.ts`: the same mirror as a terminal command, run by plain Node. For that, `server/` imports its own modules with `.ts` specifiers and the harness modules import only Node built-ins and types.
 - `server/usage-sources.ts`: usage cards for added accounts, built on `server/vendor/`.
-- `client/`: `account-chip.tsx` (drafts), `account-pill.tsx` (running sessions), `account-list.tsx` (shared by dialog and popover), `settings-screen.tsx`.
+- `client/`: `account-chip.tsx` (drafts), `account-pill.tsx` (running sessions), `account-list.tsx` (shared by dialog and popover), `account-details.ts` (each account's login, usage, sign-in and mirror state, cached per provider; shared by the list and the page), `accounts-screen.tsx` (the Accounts page and its sidebar row) with `account-dialogs.tsx`, `ui.tsx` for the page's controls, and `usage-window.ts` (usage reset times and tone colours, shared by the list and the page).
 
 ## Repository rules
 
