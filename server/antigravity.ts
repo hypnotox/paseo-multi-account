@@ -23,11 +23,12 @@ const SSH_MARKER = "127.0.0.1 0 127.0.0.1 0";
  * account's own. agy rewrites files by rename, which turns a link into a copy.
  */
 const SHARED: readonly MirrorEntry[] = [
-  "config",
-  ...["brain", "conversations", "annotations", "implicit", "presence", "mcp", "plugin_data", "settings.json", "history.jsonl"].map((name) =>
-    join("antigravity-cli", name),
-  ),
-].map((path) => ({ path, replaceFile: true }));
+  { path: "config" },
+  ...["brain", "conversations", "annotations", "implicit", "presence", "mcp", "plugin_data"].map((name) => ({
+    path: join("antigravity-cli", name),
+  })),
+  ...["settings.json", "history.jsonl"].map((name) => ({ path: join("antigravity-cli", name), replaceFile: true })),
+];
 
 /** The arguments that point agy at an added account's data directory; they follow `agy` itself. */
 const dirArgs = (dir: string | null) => (dir ? [`--gemini_dir=${dir}`] : []);

@@ -1,5 +1,31 @@
+import { mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseAgyUsage } from "../server/antigravity.ts";
+import { antigravityHarness, parseAgyUsage } from "../server/antigravity.ts";
+import { tempDir } from "./helpers.ts";
+
+const temp = tempDir();
+
+describe("the Antigravity mirror", () => {
+  it("replaces copies of the rewritten files and preserves files at shared directory paths", async () => {
+    const primary = join(temp.dir, ".gemini");
+    const added = join(temp.dir, ".gemini2");
+    for (const dir of [primary, added]) {
+      mkdirSync(join(dir, "antigravity-cli"), { recursive: true });
+      for (const name of ["settings.json", "history.jsonl"]) writeFileSync(join(dir, "antigravity-cli", name), "copy");
+    }
+    mkdirSync(join(primary, "config"));
+    writeFileSync(join(added, "config"), "keep this file");
+
+    const issues = await antigravityHarness(temp.dir).mirror(added);
+
+    expect(issues).toEqual([expect.stringContaining(join(added, "config"))]);
+    expect(readFileSync(join(added, "config"), "utf8")).toBe("keep this file");
+    for (const name of ["settings.json", "history.jsonl"]) {
+      expect(readlinkSync(join(added, "antigravity-cli", name))).toBe(join(primary, "antigravity-cli", name));
+    }
+  });
+});
 
 const output = (groups: unknown) => JSON.stringify({ status: "SUCCESS", command: { name: "usage", data: { groups } } });
 

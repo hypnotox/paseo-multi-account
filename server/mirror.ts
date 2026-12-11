@@ -49,7 +49,7 @@ async function linkEntry(source: string, target: string, { replaceFile, createDi
     );
     if (!removed) return `${target} is a separate directory with content; move the content to ${source} and delete it to share`;
   } else if (stat) {
-    if (!replaceFile) return `${target} is a separate file; delete it to share ${source}`;
+    if (!replaceFile || !stat.isFile()) return `${target} is a separate file; delete it to share ${source}`;
     await rm(target);
   }
   await mkdir(dirname(target), { recursive: true });
