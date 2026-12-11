@@ -1,0 +1,5 @@
+{
+  "$schema": "https://unpkg.com/knip@latest/schema.json",
+  "entry": ["index.server.ts", "index.client.tsx", "scripts/mirror.ts"],
+  "ignore": ["server/vendor/**"]
+}

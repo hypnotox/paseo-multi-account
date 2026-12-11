@@ -1,0 +1,74 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { syncProfile } from "./claude-profile.ts";
+import { type AccountHarness, shellWord } from "./harness.ts";
+import { type MirrorEntry, mirrorEntries } from "./mirror.ts";
+
+const entries = (names: readonly string[], options: Omit<MirrorEntry, "path"> = {}, parent = ""): MirrorEntry[] =>
+  names.map((name) => ({ path: join(parent, name), ...options }));
+
+/**
+ * What an added account's directory shares with the primary's. Credentials, `.claude.json`,
+ * `sessions/`, `plugins/store/`, policy and remote-settings files stay the account's own.
+ */
+const SHARED: readonly MirrorEntry[] = [
+  // Configuration.
+  ...entries(["CLAUDE.md", "settings.json", "keybindings.json", "hooks", "agents", "commands", "output-styles", "rules"]),
+  // Plugins. `plugins/` itself stays a real directory, and so does `plugins/synced/`, which is keyed
+  // by account. Claude Code rewrites the registry files by rename, which turns a link into a copy.
+  ...entries(["cache", "marketplaces", "data"], {}, "plugins"),
+  ...entries(["installed_plugins.json", "known_marketplaces.json", "blocklist.json"], { replaceFile: true }, "plugins"),
+  // Conversations and what Claude Code keeps per conversation, so a session continues on another account.
+  ...entries(["projects", "file-history", "session-env", "shell-snapshots", "todos", "tasks", "plans", "paste-cache"], { createDir: true }),
+  ...entries(["history.jsonl"]),
+];
+
+/**
+ * Local skills: every entry except `synced/`, which holds the claude.ai skills of one account, and
+ * hidden entries such as Claude Code's `.trash`.
+ */
+async function skillEntries(primaryDir: string): Promise<MirrorEntry[]> {
+  const names = await readdir(join(primaryDir, "skills")).catch(() => []);
+  return entries(
+    names.filter((name) => name !== "synced" && !name.startsWith(".")),
+    {},
+    "skills",
+  );
+}
+
+/**
+ * Claude Code: an account is a config directory, chosen with `CLAUDE_CONFIG_DIR`. The primary is
+ * `~/.claude`, whose profile is `~/.claude.json`; an added account keeps its profile inside its
+ * directory.
+ */
+export function claudeHarness(home: string): AccountHarness {
+  const primaryDir = join(home, ".claude");
+  const profileOf = (dir: string | null) => join(dir ?? home, ".claude.json");
+
+  return {
+    launch(env, dir, addedDirs) {
+      const next = { ...env };
+      if (dir) next.CLAUDE_CONFIG_DIR = dir;
+      else if (next.CLAUDE_CONFIG_DIR !== undefined && addedDirs.includes(next.CLAUDE_CONFIG_DIR)) delete next.CLAUDE_CONFIG_DIR;
+      return { env: next };
+    },
+
+    async mirror(dir) {
+      const issues = await mirrorEntries(primaryDir, dir, [...SHARED, ...(await skillEntries(primaryDir))]);
+      const profileIssue = await syncProfile(profileOf(null), profileOf(dir));
+      return profileIssue ? [...issues, profileIssue] : issues;
+    },
+
+    async email(dir) {
+      try {
+        const profile: unknown = JSON.parse(await readFile(profileOf(dir), "utf8"));
+        const email = (profile as { oauthAccount?: { emailAddress?: unknown } } | null)?.oauthAccount?.emailAddress;
+        return typeof email === "string" ? email : null;
+      } catch {
+        return null;
+      }
+    },
+
+    signInCommand: (dir) => `env CLAUDE_CONFIG_DIR=${shellWord(dir)} claude auth login`,
+  };
+}

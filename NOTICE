@@ -1,0 +1,10 @@
+paseo-multi-account
+Copyright (C) 2026 Josua Müller
+
+This project is licensed under AGPL-3.0-only. See LICENSE.
+
+server/vendor/ contains usage-source code copied from Paseo
+(https://github.com/getpaseo/paseo), Copyright (c) 2025-present Mohamed Boudra,
+licensed under the Apache License, Version 2.0. See server/vendor/LICENSE.
+scripts/vendor-paseo-usage.sh makes the copy and prepends a three-line header
+to each copied TypeScript file; server/vendor/SOURCE names the Paseo version.

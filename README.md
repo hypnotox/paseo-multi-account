@@ -1,0 +1,90 @@
+# paseo-multi-account
+
+Several logins on one harness setup in [Paseo](https://paseo.sh). Each Claude or Antigravity session runs on the account you pick, and a running session can move to another account, for example after a usage limit, and continue its conversation.
+
+An added account shares the first account's configuration, plugins, skills and conversations. Only the login differs, so every account behaves like the same harness.
+
+## Requirements
+
+- **Paseo 0.20.3+** with `pluginsEnabled`.
+- **Claude Code** (`claude`) for Claude accounts, **Antigravity's CLI** (`agy` 1.5) for Antigravity accounts, each on the daemon's `PATH`.
+- Developed and checked on Linux. The plugin links files with symbolic links and starts Antigravity through `/bin/sh`.
+
+## Installation
+
+```bash
+paseo daemon config set pluginsEnabled true
+paseo plugin install git:hypnotox/paseo-multi-account
+```
+
+Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop and phone) asks once whether to allow the plugin.
+
+- **Update:** `paseo plugin update multi-account`.
+- **Remove:** `paseo plugin remove multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk.
+
+## Add an account
+
+Account 1 of each provider is the login the harness already has: `~/.claude` for Claude, `~/.gemini` for Antigravity. Every further account gets a directory of its own.
+
+1. Open *Settings → Plugins → Accounts*. Under the provider, check **New account directory** (by default a sibling such as `~/.claude2`) and press **Add**. The plugin creates the directory and links it to account 1.
+2. The new account shows **Sign in** with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
+3. Press **Refresh**. The account now shows its email.
+
+The same screen sets each provider's default account and each account's colour, and removes an account. Removing leaves its directory on disk; sessions recorded on it continue on the default account.
+
+## Use
+
+- **New session:** the composer toolbar of a Claude or Antigravity draft shows the account, such as **Account 2**. Press it to see every account with email, plan and usage, and pick one before the first message. On a phone, open the composer's overflow sheet and pick the account's number there.
+- **Running session:** a pill above the input shows the session's account. Press it and pick another account to move the session; the plugin reopens it and the conversation continues. Stop a running turn first.
+- **Default account:** a session created without a pick records its provider's default and keeps it, even if the default changes later.
+- **Usage:** Paseo's usage modal shows a card per account. Antigravity cards load only on **Refresh**, like Paseo's own.
+
+A provider with only account 1 shows no chip and no pill.
+
+## What an added account shares
+
+Account 1 is the source. The plugin links the added account's directory to it when the account is added, when the plugin starts or its settings change, each time a session opens on the account, and when the account list or **Refresh** asks for the accounts' state.
+
+| | Shared with account 1 | The account's own |
+|---|---|---|
+| **Claude** | `CLAUDE.md`, `settings.json`, `keybindings.json`, `hooks/`, `agents/`, `commands/`, `output-styles/`, `rules/`; plugins (`cache/`, `marketplaces/`, `data/` and the registry files); local skills; conversations and their state (`projects/`, `file-history/`, `session-env/`, `shell-snapshots/`, `todos/`, `tasks/`, `plans/`, `paste-cache/`, `history.jsonl`); from `.claude.json`: MCP servers, project trust, preferences | credentials; identity, entitlement and account caches in `.claude.json`; `plugins/synced/`, `skills/synced/`, `plugins/store/`, `sessions/` |
+| **Antigravity** | `config/` (settings, instructions, MCP servers, plugins, projects); in `antigravity-cli/`: `brain/`, `conversations/`, `annotations/`, `implicit/`, `presence/`, `mcp/`, `plugin_data/`, `settings.json`, `history.jsonl` | the sign-in token, logs, caches, summary databases, updater and daemon state |
+
+- **Change configuration on account 1.** A change through a link is a change to account 1 and reaches every account. MCP servers, project trust and preferences in an added account's `.claude.json` are replaced by account 1's at the next mirror.
+- **A directory that already has content keeps it, with one exception.** Where a link belongs, the plugin leaves a file or a non-empty directory of the account and lists it under **Not fully mirrored** in the settings; move the content to account 1 and delete it to share. **The exception:** the harnesses rewrite some files by renaming, which turns a link into a copy, so the plugin replaces a regular file there by the link without asking. These are Claude's `plugins/installed_plugins.json`, `known_marketplaces.json` and `blocklist.json`, and Antigravity's `antigravity-cli/settings.json` and `history.jsonl`. If you add a directory that was a login of its own before, back these files up first.
+- **An account directory may not overlap account 1's.**
+
+To mirror from a terminal, for example in a script after an update, run the command from the plugin's folder (`paseo plugin ls` shows it). It needs Node 22.18 or newer and no installed dependencies, prints what it could not share, and exits 1 in that case:
+
+```bash
+node scripts/mirror.ts claude ~/.claude2
+node scripts/mirror.ts antigravity ~/.gemini2
+```
+
+## How accounts are kept apart
+
+- **Claude:** a session on an added account starts with `CLAUDE_CONFIG_DIR` set to the account's directory.
+- **Antigravity:** a session on an added account starts as `agy --gemini_dir=<directory>` with `SSH_CONNECTION` set to `127.0.0.1 0 127.0.0.1 0`. The OS keyring holds only account 1's login, and with an SSH variable set `agy` signs in from a token file in its data directory instead. Shell commands of such a session inherit the variable, so a tool that behaves differently over SSH does so there.
+
+The session's account is stored in its metadata under `claudeAccount` or `antigravityAccount`.
+
+With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), a handoff successor starts on its predecessor's account.
+
+## Limits
+
+- Account 1 is always the harness's default directory. A primary login in a custom `CLAUDE_CONFIG_DIR` is not supported.
+- A new account takes the lowest free number. Sessions recorded on a removed account run on the default account, and on an account added later under the same number.
+- Paseo's own Claude usage card also shows the login of an open session. While a session runs on an added account, the plugin hides its own card for that account; after a plugin reload the same login can show twice until the session's next turn.
+
+## Development
+
+```bash
+npm install
+npm run check
+```
+
+Paseo's built-in usage-source code is copied into `server/vendor/` so added accounts get the same usage cards as account 1. After a Paseo update, run `scripts/vendor-paseo-usage.sh` and `npm run check`, and commit the result. See [AGENTS.md](AGENTS.md) for the layout and rules.
+
+## License
+
+AGPL-3.0-only, see [LICENSE](LICENSE). `server/vendor/` holds code from Paseo under the Apache License 2.0, see [NOTICE](NOTICE).

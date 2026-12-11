@@ -1,0 +1,257 @@
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import contribute from "../index.server.ts";
+import { type AccountSettings, accountInfoRpc, accountSettings, accountSettingsFeed } from "../shared/accounts.ts";
+import { tempDir } from "./helpers.ts";
+
+const temp = tempDir();
+/** The temporary home directory: every account directory of a test lives under it. */
+const home = (...path: string[]) => join(temp.dir, ...path);
+
+type Handler = (input: never, context: never) => unknown;
+
+/** Claude with account 2 in `~/.claude2` and account 3 elsewhere, Antigravity with account 2. */
+const configured = (): AccountSettings =>
+  accountSettings.schema.parse({
+    claude: {
+      added: [
+        { id: "2", color: "blue", dir: "~/.claude2" },
+        { id: "3", color: "pink", dir: home("elsewhere", "claude-three") },
+      ],
+    },
+    antigravity: { added: [{ id: "2", color: "blue", dir: "~/.gemini2" }] },
+  });
+
+let stops: (() => void)[] = [];
+
+beforeEach(() => {
+  vi.stubEnv("HOME", temp.dir);
+  // The plugin mirrors into directories under the home directory: never run it on the real one.
+  if (homedir() !== temp.dir) throw new Error("the home directory is not the test's temporary directory");
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  // The primary logins: Claude's directory and profile, and agy's data directory.
+  mkdirSync(home(".claude", "plugins"), { recursive: true });
+  writeFileSync(home(".claude", "settings.json"), "{}");
+  writeFileSync(home(".claude", "plugins", "installed_plugins.json"), "{}");
+  writeFileSync(home(".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "one@example.com" }, theme: "dark" }));
+  mkdirSync(home(".gemini", "antigravity-cli", "conversations"), { recursive: true });
+});
+
+afterEach(() => {
+  for (const stop of stops) stop();
+  stops = [];
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+/** Lets work the plugin starts without awaiting it, such as the mirror at start, finish. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+/** Starts the plugin on a stand-in for Paseo's server context. */
+function start(initial: AccountSettings) {
+  const handlers = new Map<string, Handler>();
+  const hooks = new Map<string, Handler>();
+  let current = initial;
+  let listener: ((state: unknown) => unknown) | null = null;
+  const state = () => ({ status: "ready", revision: "1", values: current });
+  const server = {
+    handle: (contract: { name: string }, handler: Handler) => handlers.set(contract.name, handler),
+    registerSettings: () => ({
+      read: async () => state(),
+      subscribe: (next: (state: unknown) => unknown) => {
+        listener = next;
+        return () => {};
+      },
+    }),
+    registerUsageSource: () => {},
+    addHook: (name: string, handler: Handler) => {
+      hooks.set(name, handler);
+      return () => hooks.delete(name);
+    },
+  };
+  stops.push(contribute(server as unknown as PluginServerContext));
+
+  /** Agent metadata by id, as the plugin reads and writes it through Paseo. */
+  const metadata = new Map<string, Record<string, unknown>>();
+  const paseo = {
+    agents: {
+      ref: (id: string) => ({
+        refresh: async () => ({ agent: { metadata: metadata.get(id) ?? {} } }),
+        setMetadata: async (patch: Record<string, unknown>) => void metadata.set(id, { ...metadata.get(id), ...patch }),
+      }),
+    },
+  };
+  const hook = async <T>(name: string, payload: unknown) => (await hooks.get(name)?.(payload as never, { paseo } as never)) as T;
+
+  return {
+    metadata,
+    hook,
+    /** Opens a session and returns what the plugin made of the request. */
+    open: (request: { provider: string; metadata?: Record<string, unknown>; env?: Record<string, string>; purpose?: string }) =>
+      hook<{ env: Record<string, string>; wrap?: readonly string[] } | undefined>("agent.open.before", {
+        request: { agentId: "agent-1", purpose: "interactive", metadata: {}, env: {}, ...request },
+      }),
+    info: (provider: string) =>
+      handlers.get(accountInfoRpc.name)?.({ provider, withUsage: false } as never, {} as never) as Promise<{
+        accounts: { id: string; email: string | null; signIn: string | null; issues: string[] }[];
+      }>,
+    /** Subscribes to the settings feed the way Paseo does: a handler's settled promise closes the subscription. */
+    async feed(onEvent: (values: AccountSettings) => void) {
+      let open = true;
+      const push = async (values: AccountSettings) => {
+        if (open) onEvent(values);
+      };
+      const result = handlers.get(accountSettingsFeed.name)?.({} as never, { push, signal: new AbortController().signal } as never);
+      if (result instanceof Promise) void result.finally(() => (open = false));
+      await settle();
+    },
+    async change(next: AccountSettings) {
+      current = next;
+      await listener?.(state());
+    },
+  };
+}
+
+const linkTarget = (path: string) => (lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null);
+
+describe("opening a Claude session", () => {
+  it("on an added account mirrors the primary and points Claude Code at the account's directory", async () => {
+    const { open } = start(configured());
+    const result = await open({ provider: "claude", metadata: { claudeAccount: "3" } });
+
+    const dir = home("elsewhere", "claude-three");
+    expect(result?.env.CLAUDE_CONFIG_DIR).toBe(dir);
+    expect(linkTarget(join(dir, "settings.json"))).toBe(home(".claude", "settings.json"));
+    expect(linkTarget(join(dir, "projects"))).toBe(home(".claude", "projects"));
+  });
+
+  it("on the primary account leaves the environment alone, except for an added account's directory it inherited", async () => {
+    const { open } = start(configured());
+    const own = await open({ provider: "claude", metadata: { claudeAccount: "1" }, env: { CLAUDE_CONFIG_DIR: "/custom", KEEP: "1" } });
+    expect(own?.env).toEqual({ CLAUDE_CONFIG_DIR: "/custom", KEEP: "1" });
+
+    const inherited = await open({ provider: "claude", metadata: { claudeAccount: "1" }, env: { CLAUDE_CONFIG_DIR: home(".claude2") } });
+    expect(inherited?.env).toEqual({});
+  });
+
+  it("uses the default account without a record, and when the recorded account is gone", async () => {
+    const settings = configured();
+    settings.claude.defaultAccount = "2";
+    const { open } = start(settings);
+    expect((await open({ provider: "claude" }))?.env.CLAUDE_CONFIG_DIR).toBe(home(".claude2"));
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("not configured"));
+    expect((await open({ provider: "claude", metadata: { claudeAccount: "9" } }))?.env.CLAUDE_CONFIG_DIR).toBe(home(".claude2"));
+    // Running on another login than recorded is logged.
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("account 9, which is not configured"));
+  });
+
+  it("still opens on the account when its directory cannot be mirrored", async () => {
+    // A file where the account directory's parent belongs.
+    writeFileSync(home("elsewhere"), "in the way");
+    const { open } = start(configured());
+
+    const result = await open({ provider: "claude", metadata: { claudeAccount: "3" } });
+
+    expect(result?.env.CLAUDE_CONFIG_DIR).toBe(home("elsewhere", "claude-three"));
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(home("elsewhere", "claude-three")));
+  });
+
+  it("leaves other providers alone", async () => {
+    const { open } = start(configured());
+    expect(await open({ provider: "codex", metadata: { claudeAccount: "2" } })).toBeUndefined();
+  });
+});
+
+describe("opening an Antigravity session", () => {
+  it("on an added account wraps the launch with its data directory and makes agy sign in from the token file", async () => {
+    const { open } = start(configured());
+    const result = await open({ provider: "antigravity", metadata: { antigravityAccount: "2" } });
+
+    expect(result?.env.SSH_CONNECTION).toBeTruthy();
+    expect(result?.wrap?.at(-1)).toBe(home(".gemini2"));
+    expect(linkTarget(home(".gemini2", "antigravity-cli", "conversations"))).toBe(home(".gemini", "antigravity-cli", "conversations"));
+  });
+
+  it("on the primary account removes the sign-in marker an added account's launch set, and no other SSH connection", async () => {
+    const { open } = start(configured());
+    const marker = (await open({ provider: "antigravity", metadata: { antigravityAccount: "2" } }))?.env.SSH_CONNECTION ?? "";
+
+    expect((await open({ provider: "antigravity", env: { SSH_CONNECTION: marker } }))?.env).toEqual({});
+    const real = await open({ provider: "antigravity", env: { SSH_CONNECTION: "10.0.0.2 50000 10.0.0.1 22" } });
+    expect(real?.env.SSH_CONNECTION).toBe("10.0.0.2 50000 10.0.0.1 22");
+    expect(real?.wrap).toBeUndefined();
+  });
+});
+
+describe("a new session", () => {
+  it("records the provider's default account when none was picked", async () => {
+    const settings = configured();
+    settings.claude.defaultAccount = "3";
+    const { hook, metadata } = start(settings);
+
+    await hook("agent.create.after", { agent: { id: "new", provider: "claude", metadata: {} } });
+    await hook("agent.create.after", { agent: { id: "picked", provider: "claude", metadata: { claudeAccount: "2" } } });
+
+    expect(metadata.get("new")).toEqual({ claudeAccount: "3" });
+    expect(metadata.has("picked")).toBe(false);
+  });
+
+  it("created by a paseo-continuity handoff starts on its predecessor's account", async () => {
+    const { hook, metadata } = start(configured());
+    metadata.set("old", { claudeAccount: "2" });
+
+    const request = { config: { provider: "claude/claude-sonnet-5-5" }, metadata: { "paseo-continuity.predecessor": "old" } };
+    const result = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", { request });
+
+    expect(result.metadata.claudeAccount).toBe("2");
+  });
+});
+
+describe("the settings", () => {
+  it("mirror an added account as soon as it is configured, before its first sign-in", async () => {
+    const { change } = start(accountSettings.schema.parse({}));
+    await settle();
+    expect(() => lstatSync(home(".claude2"))).toThrow();
+
+    await change(configured());
+    await vi.waitFor(() => expect(linkTarget(home(".claude2", "settings.json"))).toBe(home(".claude", "settings.json")));
+  });
+
+  it("reach a subscriber at once and again after every change", async () => {
+    const { feed, change } = start(accountSettings.schema.parse({}));
+    const seen: number[] = [];
+    await feed((values) => seen.push(values.claude.added.length));
+    await change(configured());
+    expect(seen).toEqual([0, 2]);
+  });
+});
+
+describe("account info", () => {
+  it("reports each account's login, the sign-in command of an added one, and what its directory cannot share", async () => {
+    mkdirSync(home(".claude2"));
+    writeFileSync(home(".claude2", ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "two@example.com" } }));
+    writeFileSync(home(".claude2", "settings.json"), '{"own":true}');
+    const { info } = start(configured());
+
+    const { accounts } = await info("claude");
+
+    expect(accounts.map((account) => [account.id, account.email])).toEqual([
+      ["1", "one@example.com"],
+      ["2", "two@example.com"],
+      ["3", null],
+    ]);
+    expect(accounts[0]).toMatchObject({ signIn: null, issues: [] });
+    expect(accounts[2]?.signIn).toContain(home("elsewhere", "claude-three"));
+    // Account 2 keeps its own settings.json, which is reported, and gets the primary's shared profile keys.
+    expect(accounts[1]?.issues).toHaveLength(1);
+    expect(accounts[1]?.issues[0]).toContain(home(".claude2", "settings.json"));
+    expect(JSON.parse(readFileSync(home(".claude2", ".claude.json"), "utf8"))).toEqual({
+      oauthAccount: { emailAddress: "two@example.com" },
+      theme: "dark",
+      projects: {},
+    });
+  });
+});

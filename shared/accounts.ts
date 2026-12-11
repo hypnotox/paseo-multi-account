@@ -1,0 +1,203 @@
+import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
+import { z } from "zod";
+
+/** Paseo providers whose login the plugin picks per session. */
+export const PROVIDERS = ["claude", "antigravity"] as const;
+export type Provider = (typeof PROVIDERS)[number];
+
+export const PROVIDER_LABEL: Record<Provider, string> = {
+  claude: "Claude",
+  antigravity: "Antigravity",
+};
+
+export function isAccountProvider(provider: string | null | undefined): provider is Provider {
+  return provider === "claude" || provider === "antigravity";
+}
+
+/** Account colours: mid-tone hues that read on light and dark themes. */
+export const COLORS = {
+  orange: { label: "Orange", hex: "#E8784F" },
+  amber: { label: "Amber", hex: "#E5A00D" },
+  green: { label: "Green", hex: "#2FB36B" },
+  teal: { label: "Teal", hex: "#14A8A0" },
+  blue: { label: "Blue", hex: "#4C8DF6" },
+  purple: { label: "Purple", hex: "#A66CF0" },
+  pink: { label: "Pink", hex: "#E5609E" },
+} as const;
+export type ColorName = keyof typeof COLORS;
+export const COLOR_NAMES = Object.keys(COLORS) as [ColorName, ...ColorName[]];
+
+/**
+ * The id of every provider's primary account: the harness's own login in its default directory.
+ * It always exists, and the added accounts mirror it.
+ */
+export const PRIMARY_ACCOUNT = "1";
+
+/** Account ids are the numbers the apps show: "Account 2". */
+const accountId = z.string().regex(/^[1-9][0-9]*$/);
+
+const addedAccount = z.object({
+  id: accountId.refine((id) => id !== PRIMARY_ACCOUNT, "The primary account's id is taken"),
+  color: z.enum(COLOR_NAMES),
+  /** The account's own directory on the host, absolute or under the home directory as `~/…`. */
+  dir: z
+    .string()
+    .trim()
+    .regex(/^(~\/|\/)./, "Use an absolute path or one that starts with ~/"),
+});
+export type AddedAccount = z.infer<typeof addedAccount>;
+
+const providerSettings = z
+  .object({
+    /** New sessions start on it; the primary account when the id is no longer configured. */
+    defaultAccount: accountId.default(PRIMARY_ACCOUNT),
+    primaryColor: z.enum(COLOR_NAMES).default("orange"),
+    added: z
+      .array(addedAccount)
+      .default([])
+      .refine((added) => new Set(added.map((account) => account.id)).size === added.length, "Account ids must be unique")
+      .refine((added) => new Set(added.map((account) => account.dir)).size === added.length, "Each account needs its own directory"),
+  })
+  .prefault({});
+
+export const accountSettings = defineSettings({
+  id: "accounts",
+  scope: "host",
+  version: 1,
+  schema: z.object({ claude: providerSettings, antigravity: providerSettings }),
+});
+export type AccountSettings = z.infer<typeof accountSettings.schema>;
+
+/** Settings before they load, or when the stored document is invalid: only the primary accounts. */
+export const DEFAULT_SETTINGS: AccountSettings = accountSettings.schema.parse({});
+
+/** One login of a provider. */
+export interface Account {
+  readonly id: string;
+  readonly color: ColorName;
+  /** The account's own directory as configured; null for the primary account. */
+  readonly dir: string | null;
+}
+
+function primaryOf(settings: AccountSettings, provider: Provider): Account {
+  return { id: PRIMARY_ACCOUNT, color: settings[provider].primaryColor, dir: null };
+}
+
+/** The provider's accounts, the primary first. */
+export function accountsOf(settings: AccountSettings, provider: Provider): Account[] {
+  return [primaryOf(settings, provider), ...settings[provider].added];
+}
+
+/** The account new sessions of the provider start on. */
+export function defaultAccount(settings: AccountSettings, provider: Provider): Account {
+  const { defaultAccount: id } = settings[provider];
+  return accountsOf(settings, provider).find((account) => account.id === id) ?? primaryOf(settings, provider);
+}
+
+/**
+ * The account a session runs on: the one recorded in its metadata while that is still configured,
+ * otherwise the provider's default.
+ */
+export function resolveAccount(settings: AccountSettings, provider: Provider, recorded: unknown): Account {
+  return accountsOf(settings, provider).find((account) => account.id === recorded) ?? defaultAccount(settings, provider);
+}
+
+/** A provider with only its primary account has nothing to pick. */
+export function hasChoice(settings: AccountSettings, provider: Provider): boolean {
+  return settings[provider].added.length > 0;
+}
+
+export const accountLabel = (id: string) => `Account ${id}`;
+
+export function accountColor(account: Account): string {
+  return COLORS[account.color].hex;
+}
+
+/** Where the provider's harness keeps its data by default; a new account gets a sibling of it. */
+const DEFAULT_DIR_PREFIX: Record<Provider, string> = {
+  claude: "~/.claude",
+  antigravity: "~/.gemini",
+};
+
+/** Colours for new accounts, most distinct from the primary's default orange first. */
+const NEW_ACCOUNT_COLORS: readonly ColorName[] = ["blue", "green", "purple", "teal", "pink", "amber", "orange"];
+
+/**
+ * A new added account for the provider: the lowest free number, a colour none of its accounts
+ * uses yet, and a directory beside the harness's own, such as `~/.claude2`.
+ */
+export function newAccount(settings: AccountSettings, provider: Provider): AddedAccount {
+  const accounts = accountsOf(settings, provider);
+  const ids = new Set(accounts.map((account) => account.id));
+  let number = 2;
+  while (ids.has(String(number))) number += 1;
+  const used = new Set(accounts.map((account) => account.color));
+  const color = NEW_ACCOUNT_COLORS.find((name) => !used.has(name)) ?? "blue";
+  return { id: String(number), color, dir: `${DEFAULT_DIR_PREFIX[provider]}${number}` };
+}
+
+const tone = z.enum(["default", "warning", "danger", "ok"]);
+const usageWindow = z.object({
+  label: z.string(),
+  usedPct: z.number().nullable(),
+  resetsAt: z.string().nullable(),
+  tone,
+});
+export type UsageWindow = z.infer<typeof usageWindow>;
+
+const accountUsage = z.object({ windows: z.array(usageWindow), error: z.string().nullable() });
+export type AccountUsage = z.infer<typeof accountUsage>;
+
+/**
+ * What the host knows about each configured account of a provider.
+ * - `email`: the signed-in login; null when signed out or unknown.
+ * - `usage`: only for Antigravity, whose Paseo usage report is refreshed by hand. For Claude the
+ *   client reads Paseo's report, which names each login "Claude (<email>)".
+ * - `signIn`: the shell command that signs an added account in; null for the primary.
+ * - `issues`: what the added account's directory cannot share with the primary's; empty for the
+ *   primary. Asking mirrors the directory again, as opening a session on the account does.
+ */
+export const accountInfoRpc = defineRpc({
+  name: "accounts.info",
+  input: z.object({
+    provider: z.enum(PROVIDERS),
+    /** False leaves `usage` out, for callers that do not show it: fetching it is slow. */
+    withUsage: z.boolean(),
+  }),
+  output: z.object({
+    accounts: z.array(
+      z.object({
+        id: z.string(),
+        email: z.string().nullable(),
+        usage: accountUsage.optional(),
+        signIn: z.string().nullable(),
+        issues: z.array(z.string()),
+      }),
+    ),
+  }),
+});
+
+/**
+ * The settings as the host has them: once on subscribe, then after every change. For client code
+ * outside React, which cannot use the settings hook.
+ */
+export const accountSettingsFeed = defineSubscription({
+  name: "accounts.settings",
+  input: z.object({}),
+  event: accountSettings.schema,
+});
+
+/** Agent metadata key holding the id of the account the session should use, per provider. */
+export const ACCOUNT_KEY: Record<Provider, string> = {
+  claude: "claudeAccount",
+  antigravity: "antigravityAccount",
+};
+
+/** The account id recorded on a session, if any. It may name an account that was removed since. */
+export function recordedAccount(metadata: Readonly<Record<string, unknown>> | undefined, provider: Provider): string | null {
+  const value = metadata?.[ACCOUNT_KEY[provider]];
+  return typeof value === "string" ? value : null;
+}
+
+/** The id of the plugin's usage source for added Claude accounts; Paseo's own is "claude". */
+export const CLAUDE_USAGE_SOURCE = "multi-account-claude";

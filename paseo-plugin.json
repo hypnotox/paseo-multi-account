@@ -1,0 +1,6 @@
+{
+  "id": "multi-account",
+  "name": "Accounts",
+  "description": "Several logins per harness: pick the Claude or Antigravity account per session and move a running session to another account.",
+  "requirements": { "paseo": ">=0.20.3" }
+}

@@ -1,0 +1,44 @@
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { claudeHarness } from "../server/claude.ts";
+import { tempDir } from "./helpers.ts";
+
+const temp = tempDir();
+const home = (...path: string[]) => join(temp.dir, ...path);
+const linkTarget = (path: string) => (lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null);
+
+describe("the Claude mirror", () => {
+  it("shares local skills and plugins but keeps what Claude Code keys by account", async () => {
+    for (const dir of ["skills/review", "skills/synced", "skills/.trash", "plugins/cache", "plugins/synced", "plugins/store"]) {
+      mkdirSync(home(".claude", dir), { recursive: true });
+    }
+    writeFileSync(home(".claude", ".credentials.json"), "secret");
+
+    expect(await claudeHarness(temp.dir).mirror(home(".claude2"))).toEqual([]);
+
+    expect(linkTarget(home(".claude2", "skills", "review"))).toBe(home(".claude", "skills", "review"));
+    expect(linkTarget(home(".claude2", "plugins", "cache"))).toBe(home(".claude", "plugins", "cache"));
+    for (const own of ["skills/synced", "skills/.trash", "plugins/synced", "plugins/store", ".credentials.json"]) {
+      expect(() => lstatSync(home(".claude2", own))).toThrow();
+    }
+  });
+
+  it("shares the conversations even before the primary has any", async () => {
+    mkdirSync(home(".claude"));
+    await claudeHarness(temp.dir).mirror(home(".claude2"));
+    expect(linkTarget(home(".claude2", "projects"))).toBe(home(".claude", "projects"));
+    expect(lstatSync(home(".claude", "projects")).isDirectory()).toBe(true);
+  });
+
+  it("merges the primary's profile, which lives beside its directory, into the account's own", async () => {
+    mkdirSync(home(".claude"));
+    mkdirSync(home(".claude2"));
+    writeFileSync(home(".claude.json"), JSON.stringify({ userID: "one", theme: "dark" }));
+    writeFileSync(home(".claude2", ".claude.json"), JSON.stringify({ userID: "two" }));
+
+    await claudeHarness(temp.dir).mirror(home(".claude2"));
+
+    expect(JSON.parse(readFileSync(home(".claude2", ".claude.json"), "utf8"))).toMatchObject({ userID: "two", theme: "dark" });
+  });
+});
