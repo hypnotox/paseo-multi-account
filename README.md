@@ -20,7 +20,7 @@ paseo plugin install git:hypnotox/paseo-multi-account
 Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop and phone) asks once whether to allow the plugin.
 
 - **Update:** `paseo plugin update multi-account`.
-- **Remove:** `paseo plugin remove multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk.
+- **Remove:** `paseo plugin remove multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk, but Paseo (seen on 0.20.3) deletes the plugin's settings: the list of added accounts, their labels and colours, and the default accounts. After a reinstall, add the accounts again with the same directories, which keep their logins. To keep the settings instead, copy `~/.paseo/plugin-settings/multi-account/accounts.json` before removing and put it back before installing.
 
 ## Add an account
 
