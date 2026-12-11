@@ -106,9 +106,9 @@ function start(initial: AccountSettings) {
       vi.useRealTimers();
       return cardDirs((await listing) ?? []);
     },
-    info: (provider: string) =>
-      handlers.get(accountInfoRpc.name)?.({ provider, withUsage: false } as never, {} as never) as Promise<{
-        accounts: { id: string; email: string | null; signIn: string | null; issues: string[] }[];
+    info: (provider: string, withUsage = false) =>
+      handlers.get(accountInfoRpc.name)?.({ provider, withUsage } as never, {} as never) as Promise<{
+        accounts: { id: string; email: string | null; usage?: unknown; signIn: string | null; issues: string[] }[];
       }>,
     /** Subscribes to the settings feed the way Paseo does: a handler's settled promise closes the subscription. */
     async feed(onEvent: (values: AccountSettings) => void) {
@@ -276,5 +276,16 @@ describe("account info", () => {
       theme: "dark",
       projects: {},
     });
+  });
+
+  it("asks for no usage of a signed-out account, so its error does not outlive the sign-in", async () => {
+    const { info } = start(configured());
+
+    const { accounts } = await info("antigravity", true);
+
+    expect(accounts.map((account) => [account.id, account.email, "usage" in account])).toEqual([
+      ["1", null, false],
+      ["2", null, false],
+    ]);
   });
 });

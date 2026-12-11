@@ -124,10 +124,12 @@ export default function contribute(server: PluginServerContext) {
     const harness = harnesses[provider];
     const accounts = accountsOf(await readSettings(), provider).map(async (account) => {
       const dir = dirOf(account);
+      const email = await harness.email(dir);
       return {
         id: account.id,
-        email: await harness.email(dir),
-        ...(withUsage && harness.usage ? { usage: await harness.usage(dir) } : {}),
+        email,
+        // A signed-out login has no usage to show; asking would only cache its error past the sign-in.
+        ...(withUsage && email && harness.usage ? { usage: await harness.usage(dir) } : {}),
         signIn: dir ? harness.signInCommand(dir) : null,
         issues: dir ? await mirrors.run(provider, dir) : [],
       };

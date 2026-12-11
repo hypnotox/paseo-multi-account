@@ -193,7 +193,7 @@ export type AccountUsage = z.infer<typeof accountUsage>;
 /**
  * What the host knows about each configured account of a provider.
  * - `email`: the signed-in login; null when signed out or unknown.
- * - `usage`: only for Antigravity, whose Paseo usage report is refreshed by hand. For Claude the
+ * - `usage`: only for a signed-in Antigravity account, whose Paseo usage report is refreshed by hand. For Claude the
  *   client reads Paseo's report, which names each login "Claude (<email>)".
  * - `signIn`: the shell command that signs an added account in; null for the primary.
  * - `issues`: what the added account's directory cannot share with the primary's; empty for the
