@@ -305,8 +305,9 @@ export function AccountsScreen({ theme, layout }: PluginScreenProps) {
     >
       <View style={{ width: "100%", maxWidth: 720, gap: 32 }}>
         <Text style={{ color: colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
-          Each Claude or Antigravity session runs on one of these logins. Pick the account in the composer before the first message, or move
-          a running session with the pill above its input. Added accounts share account {PRIMARY_ACCOUNT}'s configuration and conversations.
+          Each Claude, Antigravity or Codex session runs on one of these logins. Pick the account in the composer before the first message;
+          running Claude and Antigravity sessions can also move with the pill above the input. Added accounts share account{" "}
+          {PRIMARY_ACCOUNT}'s configuration and conversations.
         </Text>
         {settings.saveError ? (
           <Notice theme={theme} color={colors.statusDanger} icon="CircleAlert">

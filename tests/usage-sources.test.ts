@@ -4,12 +4,14 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerUsageSources } from "../server/usage-sources.ts";
-import { CLAUDE_USAGE_SOURCE } from "../shared/accounts.ts";
-import { cardDirs, isolateLogins, signInClaude, tempDir } from "./helpers.ts";
+import { CLAUDE_USAGE_SOURCE, CODEX_USAGE_SOURCE } from "../shared/accounts.ts";
+import { cardDirs, codexCardDirs, isolateLogins, signInClaude, signInCodex, tempDir } from "./helpers.ts";
 
 const temp = tempDir();
 const two = () => join(temp.dir, ".claude2");
 const three = () => join(temp.dir, "elsewhere", "claude-three");
+const codexTwo = () => join(temp.dir, ".codex2");
+const codexThree = () => join(temp.dir, "elsewhere", "codex-three");
 
 // The tests' own timing, so they do not depend on the source's defaults.
 const SETTLE_MS = 10;
@@ -19,6 +21,7 @@ beforeEach(() => {
   isolateLogins(temp.dir);
   // The primary account and two added ones, all signed in.
   for (const dir of [join(temp.dir, ".claude"), two(), three()]) signInClaude(dir);
+  for (const dir of [join(temp.dir, ".codex"), codexTwo(), codexThree()]) signInCodex(dir);
 });
 
 afterEach(() => {
@@ -118,5 +121,82 @@ describe("the Claude usage source", () => {
     await session({ CLAUDE_CONFIG_DIR: join(temp.dir, "not-an-account") });
 
     expect(await listed()).toEqual([two(), three()].sort());
+  });
+});
+
+/** The Codex usage source with accounts 2 and 3 added, as Paseo's usage service calls it. */
+function codexSource() {
+  const sources = new Map<string, UsageSourceRegistration>();
+  const server = { registerUsageSource: (source: UsageSourceRegistration) => sources.set(source.id, source) };
+  const clock = manualClock();
+  registerUsageSources(server as unknown as PluginServerContext, {
+    home: temp.dir,
+    addedDirs: async (provider) => (provider === "codex" ? [codexTwo(), codexThree()] : []),
+    antigravityLaunch: () => ({ command: "agy", args: [], env: {} }),
+    antigravityEmail: async () => null,
+    clock,
+    settleMs: SETTLE_MS,
+    hideWindowMs: HIDE_WINDOW_MS,
+  });
+  const source = sources.get(CODEX_USAGE_SOURCE);
+  if (!source) throw new Error("the Codex usage source is not registered");
+
+  const listing = () => source.discover({ kind: "global" });
+  return {
+    clock,
+    listing,
+    async listed() {
+      const pending = listing();
+      clock.advance(SETTLE_MS);
+      return codexCardDirs(await pending);
+    },
+    session: (env: Record<string, string>, provider = "codex") => source.discover({ kind: "session", provider, env }),
+  };
+}
+
+describe("the Codex usage source", () => {
+  it("lists every added account, and not the primary, while Paseo asks about no session", async () => {
+    const { listed } = codexSource();
+    expect(await listed()).toEqual([codexTwo(), codexThree()].sort());
+  });
+
+  it("leaves out an added account, and only that one, after Paseo asked about a session on it", async () => {
+    const { listed, session } = codexSource();
+
+    expect(await session({ CODEX_HOME: codexTwo() })).toEqual([]);
+
+    expect(await listed()).toEqual([codexThree()]);
+  });
+
+  it("leaves out an account Paseo asks about while the listing waits for the calls of its pass", async () => {
+    const { clock, listing, session } = codexSource();
+
+    const pending = listing();
+    await setImmediate();
+    await session({ CODEX_HOME: codexThree() });
+    clock.advance(SETTLE_MS);
+
+    expect(codexCardDirs(await pending)).toEqual([codexTwo()]);
+  });
+
+  it("lists the account again once Paseo has not asked about a session on it for the hide window", async () => {
+    const { clock, listed, session } = codexSource();
+    await session({ CODEX_HOME: codexTwo() });
+    expect(await listed()).toEqual([codexThree()]);
+
+    clock.advance(HIDE_WINDOW_MS);
+
+    expect(await listed()).toEqual([codexTwo(), codexThree()].sort());
+  });
+
+  it("keeps every card when the session is on another provider, on the primary account or on no added account", async () => {
+    const { listed, session } = codexSource();
+
+    await session({ CODEX_HOME: codexTwo() }, "claude");
+    await session({});
+    await session({ CODEX_HOME: join(temp.dir, ".codex") });
+    await session({ CODEX_HOME: join(temp.dir, "not-an-account") });
+
+    expect(await listed()).toEqual([codexTwo(), codexThree()].sort());
   });
 });

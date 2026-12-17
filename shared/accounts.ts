@@ -2,16 +2,24 @@ import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin"
 import { z } from "zod";
 
 /** Paseo providers whose login the plugin picks per session. */
-export const PROVIDERS = ["claude", "antigravity"] as const;
+export const PROVIDERS = ["claude", "antigravity", "codex"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 export const PROVIDER_LABEL: Record<Provider, string> = {
   claude: "Claude",
   antigravity: "Antigravity",
+  codex: "Codex",
+};
+
+/** Whether a running session of the provider can move to another account by reloading. */
+export const CAN_SWITCH_RUNNING: Record<Provider, boolean> = {
+  claude: true,
+  antigravity: true,
+  codex: false,
 };
 
 export function isAccountProvider(provider: string | null | undefined): provider is Provider {
-  return provider === "claude" || provider === "antigravity";
+  return provider === "claude" || provider === "antigravity" || provider === "codex";
 }
 
 /** Account colours: mid-tone hues that read on light and dark themes. */
@@ -96,7 +104,7 @@ export const accountSettings = defineSettings({
   id: "accounts",
   scope: "host",
   version: 1,
-  schema: z.object({ claude: providerSettings, antigravity: providerSettings }),
+  schema: z.object({ claude: providerSettings, antigravity: providerSettings, codex: providerSettings }),
 });
 export type AccountSettings = z.infer<typeof accountSettings.schema>;
 
@@ -159,6 +167,7 @@ export function accountColor(account: Account): string {
 const DEFAULT_DIR_PREFIX: Record<Provider, string> = {
   claude: "~/.claude",
   antigravity: "~/.gemini",
+  codex: "~/.codex",
 };
 
 /** Colours for new accounts, most distinct from the primary's default orange first. */
@@ -193,8 +202,8 @@ export type AccountUsage = z.infer<typeof accountUsage>;
 /**
  * What the host knows about each configured account of a provider.
  * - `email`: the signed-in login; null when signed out or unknown.
- * - `usage`: only for a signed-in Antigravity account, whose Paseo usage report is refreshed by hand. For Claude the
- *   client reads Paseo's report, which names each login "Claude (<email>)".
+ * - `usage`: only for a signed-in Antigravity account, whose Paseo usage report is refreshed by hand. For Claude and
+ *   Codex the client reads Paseo's report, which names each login "<Provider> (<email>)".
  * - `signIn`: the shell command that signs an added account in. Null for the primary or a blocked account.
  * - `blocked`: true when the account's directory conflicts with another account's and cannot be used.
  * - `issues`: directory conflicts or entries the added account cannot share with the primary. Asking mirrors
@@ -235,6 +244,7 @@ export const accountSettingsFeed = defineSubscription({
 export const ACCOUNT_KEY: Record<Provider, string> = {
   claude: "claudeAccount",
   antigravity: "antigravityAccount",
+  codex: "codexAccount",
 };
 
 /** The account id recorded on a session, if any. It may name an account that was removed since. */
@@ -245,3 +255,6 @@ export function recordedAccount(metadata: Readonly<Record<string, unknown>> | un
 
 /** The id of the plugin's usage source for added Claude accounts; Paseo's own is "claude". */
 export const CLAUDE_USAGE_SOURCE = "multi-account-claude";
+
+/** The id of the plugin's usage source for added Codex accounts; Paseo's own is "codex". */
+export const CODEX_USAGE_SOURCE = "multi-account-codex";

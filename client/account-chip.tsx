@@ -19,7 +19,7 @@ import {
 import { AccountList } from "./account-list";
 
 /**
- * The account chip of a Claude or Antigravity draft: pressing it opens the account list, and
+ * The account chip of a Claude, Antigravity or Codex draft: pressing it opens the account list, and
  * picking one sets the account the new session starts on. On a phone the item is a row in the
  * composer's overflow sheet and lives only while the sheet is open, so it offers the accounts
  * inline there, each by its label or else its bare number, instead of opening a dialog. Running

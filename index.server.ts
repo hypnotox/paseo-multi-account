@@ -3,6 +3,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { accountDirectories } from "./server/account-directories.ts";
 import { antigravityHarness } from "./server/antigravity.ts";
 import { claudeHarness } from "./server/claude.ts";
+import { codexHarness } from "./server/codex.ts";
 import { type AccountHarness, expandHome } from "./server/harness.ts";
 import { createMirrors } from "./server/mirror-runner.ts";
 import { registerUsageSources } from "./server/usage-sources.ts";
@@ -29,7 +30,7 @@ const warn = (message: string, cause?: unknown) => console.warn(`[multi-account]
 export default function contribute(server: PluginServerContext) {
   const home = homedir();
   const antigravity = antigravityHarness(home);
-  const harnesses: Record<Provider, AccountHarness> = { claude: claudeHarness(home), antigravity };
+  const harnesses: Record<Provider, AccountHarness> = { claude: claudeHarness(home), antigravity, codex: codexHarness(home) };
   const mirrors = createMirrors(harnesses, warn);
 
   const settings = server.registerSettings(accountSettings);
@@ -101,7 +102,7 @@ export default function contribute(server: PluginServerContext) {
     if (directory?.issue) throw new Error(directory.issue);
     const dir = directory?.dir ?? null;
     if (dir && request.purpose === "interactive") await mirrors.run(provider, dir);
-    // Include old launch spellings when clearing an inherited Claude config directory on the primary.
+    // Include old launch spellings when clearing an inherited account directory on the primary.
     const addedDirs = [
       ...values[provider].added.map((added) => expandHome(added.dir, home)),
       ...[...directories.values()].map(({ dir }) => dir),

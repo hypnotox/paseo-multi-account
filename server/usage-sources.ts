@@ -1,8 +1,8 @@
 import { resolve } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { ProviderLaunch } from "@getpaseo/plugin/server/provider";
-import { hashAccountKey, type UsageAccount, type UsageScope } from "@getpaseo/plugin/server/usage";
-import { CLAUDE_USAGE_SOURCE, type Provider } from "../shared/accounts.ts";
+import { hashAccountKey, type UsageAccount } from "@getpaseo/plugin/server/usage";
+import { CLAUDE_USAGE_SOURCE, CODEX_USAGE_SOURCE, type Provider } from "../shared/accounts.ts";
 
 const ANTIGRAVITY_USAGE_SOURCE = "multi-account-antigravity";
 
@@ -11,8 +11,10 @@ const ANTIGRAVITY_USAGE_SOURCE = "multi-account-antigravity";
 import { Usage as AntigravityUsage } from "./vendor/antigravity/usage.ts";
 import { discover as discoverClaude, fetchUsage as fetchClaudeUsage } from "./vendor/claude/server/usage.ts";
 import { inputSchema as claudeInput } from "./vendor/claude/shared/input.ts";
+import { discover as discoverCodex, fetchUsage as fetchCodexUsage } from "./vendor/codex/server/usage.ts";
+import { inputSchema as codexInput } from "./vendor/codex/shared/input.ts";
 
-/** The time the Claude source measures with. Tests replace the system clock. */
+/** The time the Claude and Codex sources measure with. Tests replace the system clock. */
 interface UsageClock {
   /** The current time in milliseconds. */
   now(): number;
@@ -26,7 +28,7 @@ const systemClock: UsageClock = {
 };
 
 /**
- * When the Claude source hides an added account's card because Paseo's own Claude card shows that
+ * When an added-account source hides a card because Paseo's own built-in card already shows that
  * login. The numbers follow from how Paseo's usage service calls a source, as read in the daemon
  * of Paseo 0.20.3 and 0.21.1:
  *
@@ -47,7 +49,7 @@ export interface UsageSourceOptions {
   /** The launch of an Antigravity session on the added account in `dir`. */
   antigravityLaunch(dir: string): ProviderLaunch;
   antigravityEmail(dir: string): Promise<string | null>;
-  /** The Claude source's clock; the system clock when left out. */
+  /** The clock used for session-scope hide windows; the system clock when left out. */
   clock?: UsageClock;
   /** Replaces `HIDE_TIMING.settleMs`. */
   settleMs?: number;
@@ -56,41 +58,46 @@ export interface UsageSourceOptions {
 }
 
 /**
- * The login directory a Claude session's launch names, as an absolute path; null for another
- * provider's session and for one on the default directory.
+ * Tracks login directories that Paseo's built-in source is already showing via session-scope
+ * discovery (for agents whose context details are open), so this plugin's own source does not
+ * duplicate their cards.
  */
-function claudeSessionDir(scope: Extract<UsageScope, { kind: "session" }>): string | null {
-  const dir = scope.provider === "claude" ? scope.env.CLAUDE_CONFIG_DIR : undefined;
-  return dir ? resolve(dir) : null;
+function createSessionHideTracker(clock: UsageClock, settleMs: number, hideWindowMs: number) {
+  const askedAt = new Map<string, number>();
+  return {
+    record(dir: string) {
+      askedAt.set(resolve(dir), clock.now());
+    },
+    async visible(dirs: () => Promise<string[]>): Promise<string[]> {
+      await clock.wait(settleMs);
+      const now = clock.now();
+      for (const [dir, at] of askedAt) if (now - at >= hideWindowMs) askedAt.delete(dir);
+      return (await dirs()).filter((dir) => !askedAt.has(resolve(dir)));
+    },
+  };
+}
+
+/** Copies `process.env` without undefined values for `UsageScope` session environments. */
+function definedEnv(source: NodeJS.ProcessEnv): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) if (value !== undefined) result[key] = value;
+  return result;
 }
 
 /**
- * Usage cards for the added Claude and Antigravity accounts. For a whole host Paseo's own sources
- * find only the login of each provider's configured launch, which is the primary account; an added
- * account is chosen per session by this plugin's open hook, so no provider configuration points at it.
+ * Usage cards for the added Claude, Antigravity and Codex accounts. For a whole host Paseo's own
+ * sources find only the login of each provider's configured launch, which is the primary account;
+ * an added account is chosen per session by this plugin's open hook, so no provider configuration
+ * points at it.
  */
 export function registerUsageSources(server: PluginServerContext, options: UsageSourceOptions): void {
   const clock = options.clock ?? systemClock;
   const settleMs = options.settleMs ?? HIDE_TIMING.settleMs;
   const hideWindowMs = options.hideWindowMs ?? HIDE_TIMING.hideWindowMs;
 
-  // Paseo's own Claude card adds a session's login only for an agent a client listed usage for by
-  // id, which the app does while the session's context details are open. For exactly those agents
-  // Paseo sends every usage source a session-scope call with the session's launch environment.
-  // Such a call naming an added account's directory therefore means that Paseo shows that login.
-  // Report ids include the source id, so this source's card would show it a second time.
-  /**
-   * The login directories such calls named, each with the time of the last one. Recorded as the
-   * call arrives, whatever the directory; a listing asks only about the added accounts'.
-   */
-  const paseoAskedAt = new Map<string, number>();
-  const forgetAfterHideWindow = () => {
-    const now = clock.now();
-    for (const [dir, askedAt] of paseoAskedAt) if (now - askedAt >= hideWindowMs) paseoAskedAt.delete(dir);
-  };
-
   // Claude: the built-in discovery, run as if CLAUDE_CONFIG_DIR named the account. Without a launch
   // in the scope it reads that env. Its Pi and OMP logins are the built-in source's to show.
+  const claudeHidden = createSessionHideTracker(clock, settleMs, hideWindowMs);
   server.registerUsageSource({
     id: CLAUDE_USAGE_SOURCE,
     label: "Claude",
@@ -99,19 +106,40 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
     input: claudeInput,
     discover: async (scope): Promise<UsageAccount[]> => {
       if (scope.kind === "session") {
-        const dir = claudeSessionDir(scope);
-        if (dir) paseoAskedAt.set(dir, clock.now());
+        if (scope.provider === "claude" && scope.env.CLAUDE_CONFIG_DIR) claudeHidden.record(scope.env.CLAUDE_CONFIG_DIR);
         return [];
       }
-      await clock.wait(settleMs);
-      forgetAfterHideWindow();
-      const dirs = (await options.addedDirs("claude")).filter((dir) => !paseoAskedAt.has(resolve(dir)));
+      const dirs = await claudeHidden.visible(() => options.addedDirs("claude"));
       const found = await Promise.all(
         dirs.map((dir) => discoverClaude({ kind: "global" }, { env: { ...process.env, CLAUDE_CONFIG_DIR: dir }, home: options.home })),
       );
       return found.flat().filter((account) => account.harness === "Claude");
     },
     fetch: (input) => fetchClaudeUsage(claudeInput.parse(input)),
+  });
+
+  // Codex: session-scope discovery reads only `CODEX_HOME/auth.json` (global-scope discovery would
+  // also re-scan `~/.codex`, OpenCode and Pi on every added account, which belong to Paseo's own source).
+  const codexHidden = createSessionHideTracker(clock, settleMs, hideWindowMs);
+  server.registerUsageSource({
+    id: CODEX_USAGE_SOURCE,
+    label: "Codex",
+    icon: "server/vendor/codex/icon.svg",
+    providers: ["codex"],
+    input: codexInput,
+    discover: async (scope): Promise<UsageAccount[]> => {
+      if (scope.kind === "session") {
+        if (scope.provider === "codex" && scope.env.CODEX_HOME) codexHidden.record(scope.env.CODEX_HOME);
+        return [];
+      }
+      const dirs = await codexHidden.visible(() => options.addedDirs("codex"));
+      const baseEnv = definedEnv(process.env);
+      const found = await Promise.all(
+        dirs.map((dir) => discoverCodex({ kind: "session", provider: "codex", env: { ...baseEnv, HOME: options.home, CODEX_HOME: dir } })),
+      );
+      return found.flat().filter((account) => account.harness === "Codex");
+    },
+    fetch: (input) => fetchCodexUsage(codexInput.parse(input)),
   });
 
   // Antigravity: the built-in source, handed the launch of a session on the account. It keys an

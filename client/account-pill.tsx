@@ -17,6 +17,7 @@ import {
   accountName,
   accountSettings,
   accountSettingsFeed,
+  CAN_SWITCH_RUNNING,
   DEFAULT_SETTINGS,
   hasChoice,
   isAccountProvider,
@@ -28,10 +29,10 @@ import {
 import { AccountList } from "./account-list";
 
 /**
- * The account pill above the input of each running Claude or Antigravity session whose provider
- * has more than one account. Pills are registered per agent from a live agent list held by the
- * plugin itself, not from a composer item: on a phone a composer item mounts only while the
- * composer's overflow sheet is open.
+ * The account pill above the input of each running session whose provider has more than one
+ * account. Pills are registered per agent from a live agent list held by the plugin itself, not
+ * from a composer item: on a phone a composer item mounts only while the composer's overflow sheet
+ * is open.
  */
 
 /** Paseo's agent-list update; plugins may not import `@getpaseo/client` itself, even for types. */
@@ -67,7 +68,7 @@ function pillButton(spec: PillSpec) {
   };
 }
 
-/** Registers a pill for every live Claude or Antigravity agent until the returned stop runs. */
+/** Registers a pill for every live agent of an account provider until the returned stop runs. */
 export function startPills(client: PluginClientContext): () => void {
   const entries = new Map<string, Entry>();
   /** The live agents of account providers, kept so a settings change can place their pills again. */
@@ -177,9 +178,10 @@ function AccountPopover(props: PluginButtonContentProps) {
   const key = ACCOUNT_KEY[provider];
   const current = resolveAccount(settings, provider, recordedAccount(agent.metadata, provider)).id;
   const running = agent.status === "running";
+  const canSwitch = CAN_SWITCH_RUNNING[provider];
 
   const pick = (target: Account) => {
-    if (target.id === current || switching) return props.close();
+    if (!canSwitch || target.id === current || switching) return props.close();
     setSwitching(target);
     const handle = paseo.agents.ref(agent.id);
     (async () => {
@@ -199,11 +201,13 @@ function AccountPopover(props: PluginButtonContentProps) {
     });
   };
 
-  const note = running
-    ? "Stop the running turn to switch accounts."
-    : switching
-      ? `Moving to ${accountName(switching)}…`
-      : "Switching reopens the session; the conversation continues.";
+  const note = !canSwitch
+    ? `Running ${PROVIDER_LABEL[provider]} sessions stay on their starting account. Start a new session to use another account.`
+    : running
+      ? "Stop the running turn to switch accounts."
+      : switching
+        ? `Moving to ${accountName(switching)}…`
+        : "Switching reopens the session; the conversation continues.";
   return (
     <AccountList
       theme={props.theme}
@@ -211,7 +215,7 @@ function AccountPopover(props: PluginButtonContentProps) {
       settings={settings}
       current={current}
       note={note}
-      disabled={running || switching !== null}
+      disabled={!canSwitch || running || switching !== null}
       onPick={pick}
     />
   );

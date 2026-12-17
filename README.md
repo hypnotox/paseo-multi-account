@@ -1,13 +1,13 @@
 # paseo-multi-account
 
-Several logins on one harness setup in [Paseo](https://paseo.sh). Each Claude or Antigravity session runs on the account you pick, and a running session can move to another account, for example after a usage limit, and continue its conversation.
+Several logins on one harness setup in [Paseo](https://paseo.sh). Each Claude, Antigravity or Codex session runs on the account you pick, and a running Claude or Antigravity session can move to another account, for example after a usage limit, and continue its conversation.
 
 An added account shares the first account's configuration, plugins, skills and conversations. Only the login differs, so every account behaves like the same harness.
 
 ## Requirements
 
 - **Paseo 0.20.3+** with `pluginsEnabled`.
-- **Claude Code** (`claude`) for Claude accounts, **Antigravity's CLI** (`agy` 1.5) for Antigravity accounts, each on the daemon's `PATH`.
+- **Claude Code** (`claude`) for Claude accounts, **Antigravity's CLI** (`agy` 1.5) for Antigravity accounts, **Codex CLI** (`codex`) for Codex accounts, each on the daemon's `PATH`.
 - Developed and checked on Linux. The plugin links files with symbolic links and starts Antigravity through `/bin/sh`.
 
 ## Installation
@@ -24,7 +24,7 @@ Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop
 
 ## Add an account
 
-Account 1 of each provider is the login the harness already has: `~/.claude` for Claude, `~/.gemini` for Antigravity. Every further account gets a directory of its own.
+Account 1 of each provider is the login the harness already has: `~/.claude` for Claude, `~/.gemini` for Antigravity, `~/.codex` for Codex. Every further account gets a directory of its own.
 
 1. Open **Accounts** at the top of the sidebar, or *Open accounts* in the Command Center. Under the provider, press **Add account**, optionally type a **Label**, check the **Directory** (by default a sibling such as `~/.claude2`), and press **Add account 2**. The plugin creates the directory and links it to account 1.
 2. The new account's card shows a sign-in notice with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
@@ -36,8 +36,8 @@ An account shows as its number, such as **Account 2**, unless you give it a labe
 
 ## Use
 
-- **New session:** the composer toolbar of a Claude or Antigravity draft shows the account, such as **Account 2** or its label. Press it to see every account with email, plan and usage, and pick one before the first message. On a phone, open the composer's overflow sheet and pick the account there by its label, or by its number when it has none.
-- **Running session:** a pill above the input shows the session's account. Press it and pick another account to move the session; the plugin reopens it and the conversation continues. Stop a running turn first.
+- **New session:** the composer toolbar of a Claude, Antigravity or Codex draft shows the account, such as **Account 2** or its label. Press it to see every account with email, plan and usage, and pick one before the first message. On a phone, open the composer's overflow sheet and pick the account there by its label, or by its number when it has none.
+- **Running session:** a pill above the input shows the session's account. For Claude and Antigravity, press it and pick another account to move the session; the plugin reopens it and the conversation continues (stop a running turn first). For Codex, the pill is read-only and sessions stay on their starting account.
 - **Default account:** a session created without a pick records its provider's default and keeps it, even if the default changes later.
 - **Usage:** Paseo's usage modal shows a card per account. Antigravity cards load only on **Refresh**, like Paseo's own.
 
@@ -51,6 +51,7 @@ Account 1 is the source. The plugin links the added account's directory to it wh
 |---|---|---|
 | **Claude** | `CLAUDE.md`, `settings.json`, `keybindings.json`, `hooks/`, `agents/`, `commands/`, `output-styles/`, `rules/`; plugins (`cache/`, `marketplaces/`, `data/` and the registry files); local skills; conversations and their state (`projects/`, `file-history/`, `session-env/`, `shell-snapshots/`, `todos/`, `tasks/`, `plans/`, `paste-cache/`, `history.jsonl`); from `.claude.json`: MCP servers, project trust, preferences | credentials; identity, entitlement and account caches in `.claude.json`; `plugins/synced/`, `skills/synced/`, `plugins/store/`, `sessions/` |
 | **Antigravity** | `config/` (settings, instructions, MCP servers, plugins, projects); in `antigravity-cli/`: `brain/`, `conversations/`, `annotations/`, `implicit/`, `presence/`, `mcp/`, `plugin_data/`, `settings.json`, `history.jsonl` | the sign-in token, logs, caches, summary databases, updater and daemon state |
+| **Codex** | `AGENTS.md`, `AGENTS.override.md`, `config.toml`, `hooks.json`, `rules/`, `prompts/`, `plugins/`, local skills; conversations and prompt history (`sessions/`, `archived_sessions/`, `history.jsonl`); SQLite state databases via `CODEX_SQLITE_HOME` | `auth.json`, `installation_id`, `skills/.system/`, `app-server-daemon/`, `.tmp/`, `log/`, caches |
 
 - **Change configuration on account 1.** A change through a link is a change to account 1 and reaches every account. MCP servers, project trust and preferences in an added account's `.claude.json` are replaced by account 1's at the next mirror.
 - **A directory that already has content keeps it, with one exception.** Where a link belongs, the plugin leaves a file or a non-empty directory of the account and lists it under **Not fully mirrored** on the account's card; move the content to account 1 and delete it to share. **The exception:** the harnesses rewrite some files by renaming, which turns a link into a copy, so the plugin replaces a regular file there by the link without asking. These are Claude's `plugins/installed_plugins.json`, `known_marketplaces.json` and `blocklist.json`, and Antigravity's `antigravity-cli/settings.json` and `history.jsonl`. If you add a directory that was a login of its own before, back these files up first.
@@ -61,23 +62,27 @@ To mirror from a terminal, for example in a script after an update, run the comm
 ```bash
 node scripts/mirror.ts claude ~/.claude2
 node scripts/mirror.ts antigravity ~/.gemini2
+node scripts/mirror.ts codex ~/.codex2
 ```
 
 ## How accounts are kept apart
 
 - **Claude:** a session on an added account starts with `CLAUDE_CONFIG_DIR` set to the account's directory.
 - **Antigravity:** a session on an added account starts as `agy --gemini_dir=<directory>` with `SSH_CONNECTION` set to `127.0.0.1 0 127.0.0.1 0`. The OS keyring holds only account 1's login, and with an SSH variable set `agy` signs in from a token file in its data directory instead. Shell commands of such a session inherit the variable, so a tool that behaves differently over SSH does so there.
+- **Codex:** a session on an added account starts with `CODEX_HOME` set to the account's directory and `CODEX_SQLITE_HOME` set to `~/.codex` (unless `CODEX_SQLITE_HOME` is already set).
 
-The session's account is stored in its metadata under `claudeAccount` or `antigravityAccount`, as its number whatever its label.
+The session's account is stored in its metadata under `claudeAccount`, `antigravityAccount` or `codexAccount`, as its number whatever its label.
 
 With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), a handoff successor starts on its predecessor's account.
 
 ## Limits
 
-- Account 1 is always the harness's default directory. A primary login in a custom `CLAUDE_CONFIG_DIR` is not supported.
+- Account 1 is always the harness's default directory. A primary login in a custom `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is not supported.
+- Running Codex sessions do not switch accounts mid-conversation: OpenAI binds encrypted reasoning items in Codex rollouts to the originating account/organization, so resuming a thread on another login can fail. Start a new session to use another account.
+- Codex email detection and usage cards require file-backed credentials (`auth.json`, Codex's default on Linux). With `cli_auth_credentials_store = "keyring"`, Codex still isolates logins per `CODEX_HOME`, but the plugin cannot read the email or show a usage card.
 - Labels do not reach Paseo's usage modal, which names a card by its login's email.
 - A new account takes the lowest free number. Sessions recorded on a removed account run on the default account, and on an account added later under the same number.
-- Paseo's own Claude usage card shows an added account's login itself once an app has opened the context details of a session on that account. The plugin then hides its own card for the account. For up to about a minute after the details are first opened, the login can show twice. For up to about two minutes after that session ends, the account can be missing from the usage modal; **Refresh** does not shorten this.
+- Paseo's own Claude or Codex usage card shows an added account's login itself once an app has opened the context details of a session on that account. The plugin then hides its own card for the account. For up to about a minute after the details are first opened, the login can show twice. For up to about two minutes after that session ends, the account can be missing from the usage modal; **Refresh** does not shorten this.
 
 ## Development
 

@@ -2,7 +2,7 @@
   "name": "paseo-multi-account",
   "version": "0.1.0",
   "private": true,
-  "description": "Several logins per harness in Paseo: pick the Claude or Antigravity account per session and move a running session to another account.",
+  "description": "Several logins per harness in Paseo: pick the Claude, Antigravity or Codex account per session and move running Claude or Antigravity sessions to another account.",
   "license": "AGPL-3.0-only",
   "author": "Josua Müller <hypnotox@pm.me>",
   "repository": {

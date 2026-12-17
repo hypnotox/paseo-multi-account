@@ -13,7 +13,7 @@ export default function contribute(client: PluginClientContext) {
       id: "open-accounts",
       title: "Open accounts",
       icon: "Users",
-      keywords: ["accounts", "login", "sign in", "usage", "claude", "antigravity"],
+      keywords: ["accounts", "login", "sign in", "usage", "claude", "antigravity", "codex"],
       context: "global",
       onSelect: (context) => context.openScreen({ screenId: ACCOUNTS_SCREEN }),
     }),

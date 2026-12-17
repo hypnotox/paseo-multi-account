@@ -32,8 +32,15 @@ describe("scripts/mirror.ts", () => {
     expect(lstatSync(join(temp.dir, ".claude3", "settings.json")).isFile()).toBe(true);
   });
 
+  it("mirrors a Codex account with plain Node", async () => {
+    mkdirSync(join(temp.dir, ".codex"));
+    writeFileSync(join(temp.dir, ".codex", "config.toml"), "");
+    expect((await mirror("codex", "~/.codex2")).code).toBe(0);
+    expect(readlinkSync(join(temp.dir, ".codex2", "config.toml"))).toBe(join(temp.dir, ".codex", "config.toml"));
+  });
+
   it("rejects an unknown provider without touching anything", async () => {
-    expect((await mirror("codex", "~/.codex2")).code).toBe(2);
-    expect(() => lstatSync(join(temp.dir, ".codex2"))).toThrow();
+    expect((await mirror("opencode", "~/.opencode2")).code).toBe(2);
+    expect(() => lstatSync(join(temp.dir, ".opencode2"))).toThrow();
   });
 });

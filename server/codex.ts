@@ -1,0 +1,94 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type AccountHarness, shellWord } from "./harness.ts";
+import { type MirrorEntry, mirrorEntries } from "./mirror.ts";
+
+const entries = (names: readonly string[], options: Omit<MirrorEntry, "path"> = {}, parent = ""): MirrorEntry[] =>
+  names.map((name) => ({ path: join(parent, name), ...options }));
+
+/**
+ * What an added Codex account's directory shares with the primary's. `auth.json`,
+ * `installation_id`, `skills/.system/`, `app-server-daemon/`, `.tmp/`, `log/` and caches stay the
+ * account's own. SQLite state databases are shared directly through `CODEX_SQLITE_HOME` rather than
+ * symlinked, so SQLite WAL/SHM sidecar files stay beside the primary's databases.
+ */
+const SHARED: readonly MirrorEntry[] = [
+  // Configuration, instructions, hooks, rules, prompts and plugins.
+  ...entries(["AGENTS.md", "AGENTS.override.md", "config.toml", "hooks.json", "rules", "prompts", "plugins"]),
+  // Conversations and prompt history, created up front so rollouts are shared from the start.
+  ...entries(["sessions", "archived_sessions"], { createDir: true }),
+  ...entries(["history.jsonl"]),
+];
+
+/** Local skills: every entry except hidden ones such as Codex's bundled `.system/`. */
+async function skillEntries(primaryDir: string): Promise<MirrorEntry[]> {
+  const names = await readdir(join(primaryDir, "skills")).catch(() => []);
+  return entries(
+    names.filter((name) => !name.startsWith(".")),
+    {},
+    "skills",
+  );
+}
+
+/** Decodes only the payload segment of a JWT locally to read its non-secret profile claims. */
+function jwtClaims(token: unknown): Record<string, unknown> | null {
+  if (typeof token !== "string") return null;
+  const payload = token.split(".")[1];
+  if (!payload) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function claimEmail(claims: Record<string, unknown> | null): string | null {
+  if (!claims) return null;
+  const profile = claims["https://api.openai.com/profile"];
+  const nested = profile && typeof profile === "object" ? (profile as Record<string, unknown>).email : null;
+  if (typeof nested === "string" && nested.length > 0) return nested;
+  const direct = claims.email;
+  return typeof direct === "string" && direct.length > 0 ? direct : null;
+}
+
+/**
+ * OpenAI Codex CLI: an account is a `CODEX_HOME` directory. The primary is `~/.codex`; added
+ * accounts share the primary's configuration, rollouts and SQLite state home (`CODEX_SQLITE_HOME`)
+ * while keeping their own `auth.json` login and daemon/runtime state.
+ */
+export function codexHarness(home: string): AccountHarness {
+  const primaryDir = join(home, ".codex");
+
+  return {
+    primaryDir,
+
+    launch(env, dir, addedDirs) {
+      const next = { ...env };
+      if (dir) {
+        next.CODEX_HOME = dir;
+        if (!next.CODEX_SQLITE_HOME) next.CODEX_SQLITE_HOME = primaryDir;
+      } else {
+        if (next.CODEX_HOME !== undefined && addedDirs.includes(next.CODEX_HOME)) delete next.CODEX_HOME;
+        if (next.CODEX_SQLITE_HOME === primaryDir) delete next.CODEX_SQLITE_HOME;
+      }
+      return { env: next };
+    },
+
+    async mirror(dir) {
+      return mirrorEntries(primaryDir, dir, [...SHARED, ...(await skillEntries(primaryDir))]);
+    },
+
+    async email(dir) {
+      try {
+        const auth: unknown = JSON.parse(await readFile(join(dir ?? primaryDir, "auth.json"), "utf8"));
+        const tokens = (auth as { tokens?: { access_token?: unknown; id_token?: unknown } } | null)?.tokens;
+        return claimEmail(jwtClaims(tokens?.access_token)) ?? claimEmail(jwtClaims(tokens?.id_token));
+      } catch {
+        return null;
+      }
+    },
+
+    signInCommand: (dir) => `env CODEX_HOME=${shellWord(dir)} codex login`,
+  };
+}

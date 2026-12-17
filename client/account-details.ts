@@ -1,7 +1,7 @@
 import { usePaseo, useRpc } from "@getpaseo/plugin/client";
 import { useEffect, useState } from "react";
 import type { z } from "zod";
-import { type Account, accountInfoRpc, CLAUDE_USAGE_SOURCE, type Provider, type UsageWindow } from "../shared/accounts";
+import { type Account, accountInfoRpc, CLAUDE_USAGE_SOURCE, CODEX_USAGE_SOURCE, type Provider, type UsageWindow } from "../shared/accounts";
 
 /** What the host and Paseo's usage report say about one account. */
 export interface AccountDetails {
@@ -29,8 +29,11 @@ type Paseo = ReturnType<typeof usePaseo>;
  * provider's usage source each time.
  */
 const DETAILS_TTL_MS = 5 * 60_000;
-/** Paseo's Claude usage source, and this plugin's for added accounts (server/usage-sources.ts). */
-const CLAUDE_SOURCES = new Set(["claude", CLAUDE_USAGE_SOURCE]);
+/** Providers whose usage comes from Paseo's usage report, which names each login "<label> (<email>)". */
+const PASEO_USAGE: Partial<Record<Provider, { sources: ReadonlySet<string>; label: string }>> = {
+  claude: { sources: new Set(["claude", CLAUDE_USAGE_SOURCE]), label: "Claude" },
+  codex: { sources: new Set(["codex", CODEX_USAGE_SOURCE]), label: "Codex" },
+};
 /** `configured` names the accounts the details were loaded for, so a changed list loads again. */
 const detailsCache = new Map<Provider, { at: number; configured: string; accounts: Accounts }>();
 /** By provider, configured accounts and step, so a request for an older list is not reused for a newer one. */
@@ -39,21 +42,23 @@ const pendingDetails = new Map<string, Promise<Accounts>>();
 /**
  * Loads each account's email, sign-in command and mirror issues from the plugin server; asking
  * mirrors the added accounts' directories again. With `withUsage`, it also loads usage: Antigravity's
- * from the plugin server, Claude's from Paseo's usage report, which names each login
- * "Claude (<email>)", from Paseo's own source or this plugin's source for added accounts. Without it,
- * or when the report or an account's entry is missing, an account keeps its previous usage.
+ * from the plugin server, Claude's and Codex's from Paseo's usage report, which names each login
+ * "<Provider> (<email>)", from Paseo's own source or this plugin's source for added accounts.
+ * Without it, or when the report or an account's entry is missing, an account keeps its previous usage.
  */
 async function fetchDetails(provider: Provider, withUsage: boolean, info: InfoRpc, paseo: Paseo): Promise<Accounts> {
   const previous = detailsCache.get(provider)?.accounts;
   const { accounts } = await info({ provider, withUsage });
   // Usage is a nice-to-have: show the accounts even when the report fails.
-  const usage = withUsage && provider === "claude" ? await paseo.providers.listUsage().catch(() => null) : null;
+  const paseoUsage = PASEO_USAGE[provider];
+  const usage = withUsage && paseoUsage ? await paseo.providers.listUsage().catch(() => null) : null;
   const result: Record<string, AccountDetails> = {};
   for (const { id, email, usage: own, signIn, blocked, issues } of accounts) {
     const kept = previous?.[id]?.email === email ? previous[id] : null;
-    const report = email
-      ? usage?.providers.find((p) => CLAUDE_SOURCES.has(p.providerId) && p.displayName === `Claude (${email})`)
-      : undefined;
+    const report =
+      email && paseoUsage
+        ? usage?.providers.find((p) => paseoUsage.sources.has(p.providerId) && p.displayName === `${paseoUsage.label} (${email})`)
+        : undefined;
     if (own) {
       result[id] = { email, plan: null, windows: own.windows, usageError: own.error, signIn, blocked, issues };
     } else if (report) {

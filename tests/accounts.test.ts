@@ -4,6 +4,7 @@ import {
   accountName,
   accountSettings,
   accountsOf,
+  CAN_SWITCH_RUNNING,
   DEFAULT_SETTINGS,
   defaultAccount,
   hasChoice,
@@ -31,6 +32,8 @@ describe("settings", () => {
   it("start with only the primary account of each provider", () => {
     expect(accountsOf(DEFAULT_SETTINGS, "claude")).toEqual([{ id: PRIMARY_ACCOUNT, color: "orange", dir: null, label: null }]);
     expect(hasChoice(DEFAULT_SETTINGS, "antigravity")).toBe(false);
+    expect(hasChoice(DEFAULT_SETTINGS, "codex")).toBe(false);
+    expect(CAN_SWITCH_RUNNING).toEqual({ claude: true, antigravity: true, codex: false });
   });
 
   it("reject an added account that takes the primary's id, repeats one, or shares a directory", () => {
@@ -73,6 +76,7 @@ describe("accounts", () => {
     expect(newAccount(DEFAULT_SETTINGS, "claude")).toEqual({ id: "2", color: "blue", dir: "~/.claude2" });
     expect(newAccount(settings, "claude")).toEqual({ id: "4", color: "purple", dir: "~/.claude4" });
     expect(newAccount(DEFAULT_SETTINGS, "antigravity").dir).toBe("~/.gemini2");
+    expect(newAccount(DEFAULT_SETTINGS, "codex").dir).toBe("~/.codex2");
     const gap: AccountSettings = { ...settings, claude: { ...settings.claude, added: settings.claude.added.slice(1) } };
     expect(newAccount(gap, "claude").id).toBe("2");
   });

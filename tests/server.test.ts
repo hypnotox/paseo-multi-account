@@ -5,8 +5,15 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.server.ts";
-import { type AccountSettings, accountInfoRpc, accountSettings, accountSettingsFeed, CLAUDE_USAGE_SOURCE } from "../shared/accounts.ts";
-import { cardDirs, isolateLogins, signInClaude, tempDir } from "./helpers.ts";
+import {
+  type AccountSettings,
+  accountInfoRpc,
+  accountSettings,
+  accountSettingsFeed,
+  CLAUDE_USAGE_SOURCE,
+  CODEX_USAGE_SOURCE,
+} from "../shared/accounts.ts";
+import { cardDirs, codexCardDirs, isolateLogins, signInClaude, signInCodex, tempDir } from "./helpers.ts";
 
 const temp = tempDir();
 /** The temporary home directory: every account directory of a test lives under it. */
@@ -14,7 +21,7 @@ const home = (...path: string[]) => join(temp.dir, ...path);
 
 type Handler = (input: never, context: never) => unknown;
 
-/** Claude with account 2 in `~/.claude2` and account 3 elsewhere, Antigravity with account 2. */
+/** Claude with account 2 in `~/.claude2` and account 3 elsewhere, Antigravity and Codex with account 2. */
 const configured = (): AccountSettings =>
   accountSettings.schema.parse({
     claude: {
@@ -24,6 +31,7 @@ const configured = (): AccountSettings =>
       ],
     },
     antigravity: { added: [{ id: "2", color: "blue", dir: "~/.gemini2" }] },
+    codex: { added: [{ id: "2", color: "blue", dir: "~/.codex2" }] },
   });
 
 let stops: (() => void)[] = [];
@@ -39,6 +47,8 @@ beforeEach(() => {
   writeFileSync(home(".claude", "plugins", "installed_plugins.json"), "{}");
   writeFileSync(home(".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "one@example.com" }, theme: "dark" }));
   mkdirSync(home(".gemini", "antigravity-cli", "conversations"), { recursive: true });
+  signInCodex(home(".codex"), "codex-one@example.com");
+  writeFileSync(home(".codex", "config.toml"), "");
 });
 
 afterEach(() => {
@@ -105,6 +115,14 @@ function start(initial: AccountSettings) {
       await vi.runAllTimersAsync();
       vi.useRealTimers();
       return cardDirs((await listing) ?? []);
+    },
+    /** The directories of the added Codex accounts' cards in a host-wide usage listing. */
+    async codexCards() {
+      vi.useFakeTimers({ toFake: ["setTimeout"] });
+      const listing = usageSources.get(CODEX_USAGE_SOURCE)?.discover({ kind: "global" });
+      await vi.runAllTimersAsync();
+      vi.useRealTimers();
+      return codexCardDirs((await listing) ?? []);
     },
     info: (provider: string, withUsage = false) =>
       handlers.get(accountInfoRpc.name)?.({ provider, withUsage } as never, {} as never) as Promise<{
@@ -189,7 +207,47 @@ describe("opening a Claude session", () => {
 
   it("leaves other providers alone", async () => {
     const { open } = start(configured());
-    expect(await open({ provider: "codex", metadata: { claudeAccount: "2" } })).toBeUndefined();
+    expect(await open({ provider: "opencode", metadata: { claudeAccount: "2" } })).toBeUndefined();
+  });
+});
+
+describe("opening a Codex session", () => {
+  it("on an added account mirrors the primary and sets CODEX_HOME and CODEX_SQLITE_HOME", async () => {
+    const { open } = start(configured());
+    const result = await open({ provider: "codex", metadata: { codexAccount: "2" } });
+
+    const dir = home(".codex2");
+    expect(result?.env).toEqual({ CODEX_HOME: dir, CODEX_SQLITE_HOME: home(".codex") });
+    expect(result?.wrap).toBeUndefined();
+    expect(linkTarget(join(dir, "config.toml"))).toBe(home(".codex", "config.toml"));
+    expect(linkTarget(join(dir, "sessions"))).toBe(home(".codex", "sessions"));
+  });
+
+  it("on the primary account clears inherited added-account overrides and keeps custom values", async () => {
+    const { open } = start(configured());
+    const inherited = await open({
+      provider: "codex",
+      metadata: { codexAccount: "1" },
+      env: { CODEX_HOME: home(".codex2"), CODEX_SQLITE_HOME: home(".codex") },
+    });
+    expect(inherited?.env).toEqual({});
+
+    const custom = await open({
+      provider: "codex",
+      metadata: { codexAccount: "1" },
+      env: { CODEX_HOME: "/custom", CODEX_SQLITE_HOME: "/custom/sqlite" },
+    });
+    expect(custom?.env).toEqual({ CODEX_HOME: "/custom", CODEX_SQLITE_HOME: "/custom/sqlite" });
+  });
+
+  it("inherits the predecessor's account on a paseo-continuity handoff", async () => {
+    const { hook, metadata } = start(configured());
+    metadata.set("old", { codexAccount: "2" });
+
+    const request = { config: { provider: "codex/gpt-5.4" }, metadata: { "paseo-continuity.predecessor": "old" } };
+    const result = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", { request });
+
+    expect(result.metadata.codexAccount).toBe("2");
   });
 });
 
@@ -300,6 +358,15 @@ describe("the usage cards", () => {
 
     expect(await claudeCards()).toEqual([]);
   });
+
+  it("lists an added Codex account while leaving out the primary", async () => {
+    signInCodex(home(".codex2"), "codex-two@example.com");
+    const { open, codexCards } = start(configured());
+
+    await open({ provider: "codex", metadata: { codexAccount: "2" } });
+
+    expect(await codexCards()).toEqual([home(".codex2")]);
+  });
 });
 
 describe("account info", () => {
@@ -360,5 +427,19 @@ describe("account info", () => {
       ["1", null, false],
       ["2", null, false],
     ]);
+  });
+
+  it("reports Codex emails and sign-in commands", async () => {
+    signInCodex(home(".codex2"), "codex-two@example.com");
+    const { info } = start(configured());
+
+    const { accounts } = await info("codex");
+
+    expect(accounts.map((account) => [account.id, account.email])).toEqual([
+      ["1", "codex-one@example.com"],
+      ["2", "codex-two@example.com"],
+    ]);
+    expect(accounts[0]?.signIn).toBeNull();
+    expect(accounts[1]?.signIn).toBe(`env CODEX_HOME=${home(".codex2")} codex login`);
   });
 });
