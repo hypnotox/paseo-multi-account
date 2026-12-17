@@ -74,7 +74,7 @@ For Codex, append `--` to launch after a successful mirror, for example `node sc
 
 Each added-account launch reads the linked `config.toml` again. It passes Codex temporary overrides for absolute system skill rules under account 1’s `skills/.system/` and the standard `openai-bundled` source when the bundled marketplace is linked. The shared file stays unchanged. Codex replaces arrays as a unit, so the skill override includes the shared list and account-specific paths. A later CLI override of `skills.config` replaces that list.
 
-The launch maps explicit settings for inline hooks in the shared `config.toml` and for hooks in `hooks.json` when that file is also linked. Paths can use either account 1’s configured directory or its resolved location. Existing settings for the added account take precedence, followed by the resolved primary path. Codex checks the saved trust hash against the current hook. A changed hook needs review. Relaunch the session to pick up changes to these overrides.
+The launch maps explicit settings for inline hooks in the shared `config.toml` and for hooks in `hooks.json` when that file is also linked. Existing settings for the added account take precedence. When `~/.codex` is a symlink, Codex uses the literal default path for hook keys and the bundled source. Only system skill rules also match the resolved directory. Codex checks the saved trust hash against the current hook. A changed hook needs review. Relaunch the session to pick up changes to these overrides.
 
 ## How accounts are kept apart
 

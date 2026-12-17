@@ -56,7 +56,9 @@ def hooks(state):
     files = ["config.toml"]
     if shared("hooks.json"):
         files.append("hooks.json")
-    sources = {str(root / name): name for root in roots for name in files}
+    # Without CODEX_HOME Codex uses the lexical default, even if it is a symlink.
+    # A resolved key may hold an approval the primary does not use.
+    sources = {str(primary / name): name for name in files}
     aliases = []
     for key, entry in state.items():
         match = re.fullmatch(r"(.+)(:[a-z_]+:[0-9]+:[0-9]+)", key, re.DOTALL)
@@ -64,8 +66,7 @@ def hooks(state):
             continue
         name = sources[match[1]]
         local = str(home / name) + match[2]
-        canonical = str(resolved / name) + match[2]
-        if local in state or (key != canonical and canonical in state):
+        if local in state:
             continue
         # Codex checks the saved digest against the current command. Never derive one here.
         values = {}
@@ -90,7 +91,7 @@ if shared("config.toml"):
         bundled = ".tmp/bundled-marketplaces"
         source = bundled + "/openai-bundled"
         market = config.get("marketplaces", {}).get("openai-bundled", {})
-        if market.get("source") in {str(root / source) for root in roots} and shared(bundled) and (home / source).is_dir():
+        if market.get("source") == str(primary / source) and shared(bundled) and (home / source).is_dir():
             overrides.extend(["-c", "marketplaces.openai-bundled.source=" + quote(str(home / source))])
     except (OSError, ValueError, TypeError, AttributeError):
         print("multi-account: could not read Codex path settings", file=sys.stderr)

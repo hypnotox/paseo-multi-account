@@ -218,17 +218,15 @@ describe("terminal Codex launches with a symlinked primary", () => {
 type = "command"
 command = "true"
 [hooks.state."${home(".codex")}/config.toml:pre_tool_use:0:0"]
-enabled = true
-[hooks.state."${primary}/config.toml:pre_tool_use:0:0"]
 enabled = false
 trusted_hash = "${digest}"
 [hooks.state."${home(".codex")}/config.toml:stop:0:0"]
 enabled = false
-[hooks.state."${primary}/config.toml:stop:1:0"]
+[hooks.state."${home(".codex")}/config.toml:stop:1:0"]
 trusted_hash = "${digest}"
 [hooks.state."${account}/config.toml:stop:1:0"]
 enabled = false
-[hooks.state."${primary}/hooks.json:stop:0:0"]
+[hooks.state."${home(".codex")}/hooks.json:stop:0:0"]
 trusted_hash = "${digest}"
 `,
     );
@@ -240,7 +238,29 @@ trusted_hash = "${digest}"
     expect(result.stdout).not.toContain("hooks.json");
   });
 
-  it("matches complete system skill roots and the canonical bundled source", () => {
+  it("uses only default-home hook keys when the primary has no CODEX_HOME", () => {
+    const { primary, account, run } = setup();
+    const digest = `sha256:${"c".repeat(64)}`;
+    writeFileSync(join(primary, "hooks.json"), "{}");
+    writeFileSync(
+      join(primary, "config.toml"),
+      `
+[hooks.state."${home(".codex")}/hooks.json:pre_tool_use:0:0"]
+enabled = false
+[hooks.state."${primary}/hooks.json:pre_tool_use:0:0"]
+enabled = true
+trusted_hash = "${digest}"
+[hooks.state."${primary}/config.toml:pre_tool_use:0:0"]
+trusted_hash = "${digest}"
+`,
+    );
+    const result = run();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`hooks.state={"${account}/hooks.json:pre_tool_use:0:0"={"enabled"=false}}`);
+    expect(result.stdout).not.toContain("trusted_hash");
+  });
+
+  it("matches complete system skill roots and only the active bundled source", () => {
     const { primary, account, run } = setup();
     const source = ".tmp/bundled-marketplaces/openai-bundled";
     mkdirSync(join(primary, source), { recursive: true });
@@ -261,7 +281,9 @@ trusted_hash = "${digest}"
     expect(result.stdout).toContain(`${account}/skills/.system/a/SKILL.md`);
     expect(result.stdout).toContain(`${account}/skills/.system/b/SKILL.md`);
     expect(result.stdout.split(`${account}/skills/`)).toHaveLength(3);
-    expect(result.stdout).toContain(`marketplaces.openai-bundled.source="${account}/${source}"`);
+    expect(result.stdout).not.toContain("marketplaces.openai-bundled.source");
+    writeFileSync(join(primary, "config.toml"), `[marketplaces.openai-bundled]\nsource = "${home(".codex")}/${source}"`);
+    expect(run().stdout).toContain(`marketplaces.openai-bundled.source="${account}/${source}"`);
   });
 
   it("keeps the account and forwards arguments unchanged without Python", () => {
