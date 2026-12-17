@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, readlinkSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -190,4 +190,118 @@ it("does not write through an added account's redirected .tmp", async () => {
   symlinkSync(home("elsewhere"), home("second/.tmp"));
   expect(await codexHarness(temp.dir).mirror(home("second"))).toEqual([expect.stringContaining("private directory")]);
   expect(() => lstatSync(home("elsewhere/bundled-marketplaces"))).toThrow();
+});
+
+describe("terminal Codex launches with a symlinked primary", () => {
+  function setup() {
+    const primary = home("primary home");
+    const account = home("second home");
+    mkdirSync(primary);
+    symlinkSync(primary, home(".codex"));
+    writeFileSync(home("codex"), '#!/bin/sh\nprintf "%s\\n" "$CODEX_HOME" "$CODEX_SQLITE_HOME" "$@"\n', { mode: 0o755 });
+    const run = (path = `${temp.dir}:${process.env.PATH}`) =>
+      spawnSync(process.execPath, ["scripts/mirror.ts", "codex", account, "--", "app-server", "-c", 'model="a b"'], {
+        env: { HOME: temp.dir, PATH: path },
+        encoding: "utf8",
+      });
+    return { primary, account, run };
+  }
+
+  it("maps inline state independently of hooks.json and respects local keys", () => {
+    const { primary, account, run } = setup();
+    const digest = `sha256:${"b".repeat(64)}`;
+    writeFileSync(
+      join(primary, "config.toml"),
+      `
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "true"
+[hooks.state."${home(".codex")}/config.toml:pre_tool_use:0:0"]
+enabled = true
+[hooks.state."${primary}/config.toml:pre_tool_use:0:0"]
+enabled = false
+trusted_hash = "${digest}"
+[hooks.state."${home(".codex")}/config.toml:stop:0:0"]
+enabled = false
+[hooks.state."${primary}/config.toml:stop:1:0"]
+trusted_hash = "${digest}"
+[hooks.state."${account}/config.toml:stop:1:0"]
+enabled = false
+[hooks.state."${primary}/hooks.json:stop:0:0"]
+trusted_hash = "${digest}"
+`,
+    );
+    const result = run();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`"${account}/config.toml:pre_tool_use:0:0"={"enabled"=false,"trusted_hash"="${digest}"}`);
+    expect(result.stdout).toContain(`"${account}/config.toml:stop:0:0"={"enabled"=false}`);
+    expect(result.stdout).not.toContain("stop:1:0");
+    expect(result.stdout).not.toContain("hooks.json");
+  });
+
+  it("matches complete system skill roots and the canonical bundled source", () => {
+    const { primary, account, run } = setup();
+    const source = ".tmp/bundled-marketplaces/openai-bundled";
+    mkdirSync(join(primary, source), { recursive: true });
+    const paths = [
+      `${primary}/skills/.system/a`,
+      home(".codex/skills/.system/b"),
+      `${primary}/skills/.system-other/c`,
+      `${primary}-backup/skills/.system/d`,
+      `${primary}/skills/.system/../e`,
+    ];
+    writeFileSync(
+      join(primary, "config.toml"),
+      paths.map((path) => `[[skills.config]]\npath = "${path}/SKILL.md"\nenabled = false\n`).join("") +
+        `[marketplaces.openai-bundled]\nsource = "${primary}/${source}"`,
+    );
+    const result = run();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`${account}/skills/.system/a/SKILL.md`);
+    expect(result.stdout).toContain(`${account}/skills/.system/b/SKILL.md`);
+    expect(result.stdout.split(`${account}/skills/`)).toHaveLength(3);
+    expect(result.stdout).toContain(`marketplaces.openai-bundled.source="${account}/${source}"`);
+  });
+
+  it("keeps the account and forwards arguments unchanged without Python", () => {
+    const { account, run } = setup();
+    const result = run(temp.dir);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("Python 3.11+");
+    expect(result.stdout.trim().split("\n")).toEqual([account, home(".codex"), "app-server", "-c", 'model="a b"']);
+  });
+});
+
+it("inserts overrides after Codex or a launcher's fixed arguments, before app-server", async () => {
+  const account = home("second");
+  mkdirSync(home(".codex"));
+  writeFileSync(
+    home(".codex/config.toml"),
+    `[[skills.config]]
+path = "${home(".codex/skills/.system/a/SKILL.md")}"
+enabled = false
+`,
+  );
+  const harness = codexHarness(temp.dir);
+  await harness.mirror(account);
+  const { env, wrap } = harness.launch({}, account, [account]);
+  if (!wrap) throw new Error("Missing Codex wrapper");
+  const [command, ...args] = wrap;
+  const fake = home("codex");
+  writeFileSync(fake, '#!/bin/sh\nprintf "%s\\n" "$LANG" "$@"\n', { mode: 0o755 });
+  const run = (...argv: string[]) =>
+    execFileSync(command, [...args, ...argv], {
+      env: { ...env, HOME: temp.dir, PATH: `${temp.dir}:${process.env.PATH}`, LANG: "C" },
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n");
+  const override = expect.stringContaining("skills.config=");
+  const tail = ["-c", "skills.config=[]", "app-server", "--listen", "stdio://"];
+  expect(run("/usr/bin/env", "LANG=C.UTF-8", "codex", ...tail)).toEqual(["C.UTF-8", "-c", override, ...tail]);
+  expect(run(fake, "--version")).toEqual(["C", "-c", override, "--version"]);
+  const launcher = home("custom launcher");
+  writeFileSync(launcher, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  expect(run(launcher, "fixed arg", "app-server", "--stdio")).toEqual(["fixed arg", "-c", override, "app-server", "--stdio"]);
 });

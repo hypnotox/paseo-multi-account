@@ -33,6 +33,8 @@ if (issues.length) process.exit(1);
 if (separator === "--") {
   const { env, wrap } = harness.launch(process.env as Record<string, string>, account, [account]);
   const [command, ...argv] = [...(wrap ?? []), "codex", ...args] as [string, ...string[]];
+  // Replace Node so signals from the caller reach the app-server directly.
+  if (process.execve && wrap) process.execve(command, [command, ...argv], env);
   const result = spawnSync(command, argv, { env, stdio: "inherit" });
   if (result.error) throw result.error;
   process.exit(result.status ?? 1);

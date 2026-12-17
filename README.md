@@ -66,13 +66,15 @@ node scripts/mirror.ts antigravity ~/.gemini2
 node scripts/mirror.ts codex ~/.codex2
 ```
 
+When a provider command includes a `codex` executable, the plugin inserts its defaults immediately after that executable so later command-line settings take precedence. For other launchers it inserts them before `app-server`. If neither is identifiable, it leaves the command unchanged.
+
 For Codex, append `--` to launch after a successful mirror, for example `node scripts/mirror.ts codex ~/.codex2 -- app-server`. Arguments after `--` go to Codex. Running `codex` directly with only `CODEX_HOME` skips the launch overrides.
 
 ### Codex paths and hook trust
 
 Each added-account launch reads the linked `config.toml` again. It passes Codex temporary overrides for absolute system skill rules under account 1’s `skills/.system/` and the standard `openai-bundled` source when the bundled marketplace is linked. The shared file stays unchanged. Codex replaces arrays as a unit, so the skill override includes the shared list and account-specific paths. A later CLI override of `skills.config` replaces that list.
 
-When both `config.toml` and `hooks.json` link to account 1’s files, the launch also maps explicit user hook settings to the added account’s path. Existing settings for that path take precedence. Codex checks the saved trust hash against the current hook. A changed hook needs review. Relaunch the session to pick up changes to these overrides.
+The launch maps explicit settings for inline hooks in the shared `config.toml` and for hooks in `hooks.json` when that file is also linked. Paths can use either account 1’s configured directory or its resolved location. Existing settings for the added account take precedence, followed by the resolved primary path. Codex checks the saved trust hash against the current hook. A changed hook needs review. Relaunch the session to pick up changes to these overrides.
 
 ## How accounts are kept apart
 
