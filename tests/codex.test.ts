@@ -1,4 +1,5 @@
-import { lstatSync, mkdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { lstatSync, mkdirSync, readlinkSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { codexHarness } from "../server/codex.ts";
@@ -14,7 +15,18 @@ const fakeJwt = (payload: Record<string, unknown>) =>
 
 describe("the Codex harness", () => {
   it("shares configuration, plugins, local skills and sessions while keeping account-owned files separate", async () => {
-    for (const dir of ["rules", "prompts", "plugins/cache", "skills/review", "skills/.system", "app-server-daemon", ".tmp", "log"]) {
+    for (const dir of [
+      "agents",
+      ".tmp/bundled-marketplaces",
+      "rules",
+      "prompts",
+      "plugins/cache",
+      "skills/review",
+      "skills/.system",
+      "app-server-daemon",
+      ".tmp/private",
+      "log",
+    ]) {
       mkdirSync(home(".codex", dir), { recursive: true });
     }
     for (const file of ["AGENTS.md", "AGENTS.override.md", "config.toml", "hooks.json", "history.jsonl", "auth.json", "installation_id"]) {
@@ -29,6 +41,8 @@ describe("the Codex harness", () => {
       "config.toml",
       "hooks.json",
       "history.jsonl",
+      "agents",
+      ".tmp/bundled-marketplaces",
       "rules",
       "prompts",
       "plugins",
@@ -38,7 +52,7 @@ describe("the Codex harness", () => {
     ]) {
       expect(linkTarget(home(".codex2", shared))).toBe(home(".codex", shared));
     }
-    for (const own of ["auth.json", "installation_id", "skills/.system", "app-server-daemon", ".tmp", "log"]) {
+    for (const own of ["auth.json", "installation_id", "skills/.system", "app-server-daemon", ".tmp/private", "log"]) {
       expect(() => lstatSync(home(".codex2", own))).toThrow();
     }
   });
@@ -58,9 +72,11 @@ describe("the Codex harness", () => {
     const primary = home(".codex");
 
     expect(harness.launch({ KEEP: "1" }, added, [added])).toEqual({
+      wrap: expect.any(Array),
       env: { KEEP: "1", CODEX_HOME: added, CODEX_SQLITE_HOME: primary },
     });
     expect(harness.launch({ CODEX_SQLITE_HOME: "/custom/sqlite" }, added, [added])).toEqual({
+      wrap: expect.any(Array),
       env: { CODEX_HOME: added, CODEX_SQLITE_HOME: "/custom/sqlite" },
     });
     // Primary removes inherited added-account overrides, keeping custom user settings intact.
@@ -94,4 +110,84 @@ describe("the Codex harness", () => {
   it("formats a portable sign-in command", () => {
     expect(codexHarness(temp.dir).signInCommand("/tmp/my codex")).toBe("env CODEX_HOME='/tmp/my codex' codex login");
   });
+});
+
+it("rebases only shared Codex settings at each launch and leaves explicit account state alone", async () => {
+  const primary = home(".codex");
+  const added = home("other's account.v2");
+  const bundled = ".tmp/bundled-marketplaces/openai-bundled";
+  const skill = "skills/.system/a b/SKILL.md";
+  const digest = `sha256:${"a".repeat(64)}`;
+  mkdirSync(join(primary, bundled), { recursive: true });
+  writeFileSync(join(primary, "hooks.json"), "{}");
+  const config = join(primary, "config.toml");
+  writeFileSync(
+    config,
+    `
+[[skills.config]]
+path = "${primary}/${skill}"
+enabled = false
+[[skills.config]]
+name = "keep"
+enabled = false
+[marketplaces.openai-bundled]
+source = "${primary}/${bundled}"
+[hooks.state."${primary}/hooks.json:pre_tool_use:0:1"]
+trusted_hash = "${digest}"
+enabled = false
+[hooks.state."${primary}/hooks.json:stop:0:0"]
+trusted_hash = "${digest}"
+[hooks.state."${added}/hooks.json:stop:0:0"]
+enabled = false
+[hooks.state."/project/hooks.json:stop:0:0"]
+trusted_hash = "${digest}"
+`,
+  );
+  const harness = codexHarness(temp.dir);
+  expect(await harness.mirror(added)).toEqual([]);
+  const { env, wrap } = harness.launch({}, added, [added]);
+  if (!wrap) throw new Error("Missing Codex wrapper");
+  const [command, ...args] = wrap;
+  const fake = home("fake codex");
+  writeFileSync(fake, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const original = ["app-server", "-c", 'model="my model"'];
+  const run = () =>
+    execFileSync(command, [...args, fake, ...original], {
+      env: { ...env, HOME: temp.dir, PATH: process.env.PATH },
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n");
+  expect(run()).toEqual([
+    "-c",
+    `skills.config=[{"path"="${primary}/${skill}","enabled"=false},{"name"="keep","enabled"=false},{"path"="${added}/${skill}","enabled"=false}]`,
+    "-c",
+    `hooks.state={"${added}/hooks.json:pre_tool_use:0:1"={"enabled"=false,"trusted_hash"="${digest}"}}`,
+    "-c",
+    `marketplaces.openai-bundled.source="${added}/${bundled}"`,
+    ...original,
+  ]);
+  unlinkSync(join(added, "hooks.json"));
+  writeFileSync(join(added, "hooks.json"), "{}");
+  expect(run().join(" ")).not.toContain("hooks.state");
+  unlinkSync(join(added, ".tmp/bundled-marketplaces"));
+  mkdirSync(join(added, bundled), { recursive: true });
+  expect(await harness.mirror(added)).toHaveLength(2);
+  expect(run().join(" ")).not.toContain("marketplaces");
+  unlinkSync(join(added, "config.toml"));
+  writeFileSync(join(added, "config.toml"), "");
+  expect(run()).toEqual(original);
+  unlinkSync(join(added, "config.toml"));
+  await harness.mirror(added);
+  writeFileSync(config, "");
+  expect(run()).toEqual(original);
+});
+
+it("does not write through an added account's redirected .tmp", async () => {
+  mkdirSync(home(".codex/.tmp/bundled-marketplaces"), { recursive: true });
+  mkdirSync(home("elsewhere"));
+  mkdirSync(home("second"));
+  symlinkSync(home("elsewhere"), home("second/.tmp"));
+  expect(await codexHarness(temp.dir).mirror(home("second"))).toEqual([expect.stringContaining("private directory")]);
+  expect(() => lstatSync(home("elsewhere/bundled-marketplaces"))).toThrow();
 });

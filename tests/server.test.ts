@@ -218,7 +218,7 @@ describe("opening a Codex session", () => {
 
     const dir = home(".codex2");
     expect(result?.env).toEqual({ CODEX_HOME: dir, CODEX_SQLITE_HOME: home(".codex") });
-    expect(result?.wrap).toBeUndefined();
+    expect(result?.wrap).toEqual(expect.arrayContaining(["/bin/sh", home(".codex")]));
     expect(linkTarget(join(dir, "config.toml"))).toBe(home(".codex", "config.toml"));
     expect(linkTarget(join(dir, "sessions"))).toBe(home(".codex", "sessions"));
   });

@@ -8,6 +8,7 @@ An added account shares the first account's configuration, plugins, skills and c
 
 - **Paseo 0.20.3+** with `pluginsEnabled`.
 - **Claude Code** (`claude`) for Claude accounts, **Antigravity's CLI** (`agy` 1.5) for Antigravity accounts, **Codex CLI** (`codex`) for Codex accounts, each on the daemon's `PATH`.
+- **Python 3.11+** as `python3` on the daemon’s `PATH` for Codex path overrides. Without it, added accounts still launch with the file links alone.
 - Developed and checked on Linux. The plugin links files with symbolic links and starts Antigravity through `/bin/sh`.
 
 ## Installation
@@ -51,7 +52,7 @@ Account 1 is the source. The plugin links the added account's directory to it wh
 |---|---|---|
 | **Claude** | `CLAUDE.md`, `settings.json`, `keybindings.json`, `hooks/`, `agents/`, `commands/`, `output-styles/`, `rules/`; plugins (`cache/`, `marketplaces/`, `data/` and the registry files); local skills; conversations and their state (`projects/`, `file-history/`, `session-env/`, `shell-snapshots/`, `todos/`, `tasks/`, `plans/`, `paste-cache/`, `history.jsonl`); from `.claude.json`: MCP servers, project trust, preferences | credentials; identity, entitlement and account caches in `.claude.json`; `plugins/synced/`, `skills/synced/`, `plugins/store/`, `sessions/` |
 | **Antigravity** | `config/` (settings, instructions, MCP servers, plugins, projects); in `antigravity-cli/`: `brain/`, `conversations/`, `annotations/`, `implicit/`, `presence/`, `mcp/`, `plugin_data/`, `settings.json`, `history.jsonl` | the sign-in token, logs, caches, summary databases, updater and daemon state |
-| **Codex** | `AGENTS.md`, `AGENTS.override.md`, `config.toml`, `hooks.json`, `rules/`, `prompts/`, `plugins/`, local skills; conversations and prompt history (`sessions/`, `archived_sessions/`, `history.jsonl`); SQLite state databases via `CODEX_SQLITE_HOME` | `auth.json`, `installation_id`, `skills/.system/`, `app-server-daemon/`, `.tmp/`, `log/`, caches |
+| **Codex** | `AGENTS.md`, `AGENTS.override.md`, `config.toml`, `hooks.json`, `agents/`, `.tmp/bundled-marketplaces/`, `rules/`, `prompts/`, `plugins/`, local skills; conversations and prompt history (`sessions/`, `archived_sessions/`, `history.jsonl`); SQLite state databases via `CODEX_SQLITE_HOME` | `auth.json`, `installation_id`, `skills/.system/`, `app-server-daemon/`, the rest of `.tmp/`, `log/`, caches |
 
 - **Change configuration on account 1.** A change through a link is a change to account 1 and reaches every account. MCP servers, project trust and preferences in an added account's `.claude.json` are replaced by account 1's at the next mirror.
 - **A directory that already has content keeps it, with one exception.** Where a link belongs, the plugin leaves a file or a non-empty directory of the account and lists it under **Not fully mirrored** on the account's card; move the content to account 1 and delete it to share. **The exception:** the harnesses rewrite some files by renaming, which turns a link into a copy, so the plugin replaces a regular file there by the link without asking. These are Claude's `plugins/installed_plugins.json`, `known_marketplaces.json` and `blocklist.json`, and Antigravity's `antigravity-cli/settings.json` and `history.jsonl`. If you add a directory that was a login of its own before, back these files up first.
@@ -64,6 +65,14 @@ node scripts/mirror.ts claude ~/.claude2
 node scripts/mirror.ts antigravity ~/.gemini2
 node scripts/mirror.ts codex ~/.codex2
 ```
+
+For Codex, append `--` to launch after a successful mirror, for example `node scripts/mirror.ts codex ~/.codex2 -- app-server`. Arguments after `--` go to Codex. Running `codex` directly with only `CODEX_HOME` skips the launch overrides.
+
+### Codex paths and hook trust
+
+Each added-account launch reads the linked `config.toml` again. It passes Codex temporary overrides for absolute system skill rules under account 1’s `skills/.system/` and the standard `openai-bundled` source when the bundled marketplace is linked. The shared file stays unchanged. Codex replaces arrays as a unit, so the skill override includes the shared list and account-specific paths. A later CLI override of `skills.config` replaces that list.
+
+When both `config.toml` and `hooks.json` link to account 1’s files, the launch also maps explicit user hook settings to the added account’s path. Existing settings for that path take precedence. Codex checks the saved trust hash against the current hook. A changed hook needs review. Relaunch the session to pick up changes to these overrides.
 
 ## How accounts are kept apart
 

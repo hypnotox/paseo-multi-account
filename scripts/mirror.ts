@@ -5,6 +5,7 @@
 //   node scripts/mirror.ts <claude|antigravity|codex> <account directory>
 //
 // Prints what could not be shared and exits 1 in that case.
+import { spawnSync } from "node:child_process";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { antigravityHarness } from "../server/antigravity.ts";
@@ -12,14 +13,27 @@ import { claudeHarness } from "../server/claude.ts";
 import { codexHarness } from "../server/codex.ts";
 import { expandHome } from "../server/harness.ts";
 
-const [provider, dir] = process.argv.slice(2);
+const [provider, dir, separator, ...args] = process.argv.slice(2);
 const harnesses = { claude: claudeHarness, antigravity: antigravityHarness, codex: codexHarness };
-if (!dir || (provider !== "claude" && provider !== "antigravity" && provider !== "codex")) {
-  console.error("Usage: node scripts/mirror.ts <claude|antigravity|codex> <account directory>");
+if (
+  !dir ||
+  (separator !== undefined && (provider !== "codex" || separator !== "--")) ||
+  (provider !== "claude" && provider !== "antigravity" && provider !== "codex")
+) {
+  console.error("Usage: node scripts/mirror.ts <claude|antigravity|codex> <account directory> [-- <codex args...>]");
   process.exit(2);
 }
 
 const home = homedir();
-const issues = await harnesses[provider](home).mirror(resolve(expandHome(dir, home)));
+const harness = harnesses[provider](home);
+const account = resolve(expandHome(dir, home));
+const issues = await harness.mirror(account);
 for (const issue of issues) console.error(issue);
-process.exit(issues.length > 0 ? 1 : 0);
+if (issues.length) process.exit(1);
+if (separator === "--") {
+  const { env, wrap } = harness.launch(process.env as Record<string, string>, account, [account]);
+  const [command, ...argv] = [...(wrap ?? []), "codex", ...args] as [string, ...string[]];
+  const result = spawnSync(command, argv, { env, stdio: "inherit" });
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}

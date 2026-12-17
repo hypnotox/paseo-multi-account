@@ -1,5 +1,6 @@
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { codexWrap } from "./codex-launch.ts";
 import { type AccountHarness, shellWord } from "./harness.ts";
 import { type MirrorEntry, mirrorEntries } from "./mirror.ts";
 
@@ -8,13 +9,13 @@ const entries = (names: readonly string[], options: Omit<MirrorEntry, "path"> = 
 
 /**
  * What an added Codex account's directory shares with the primary's. `auth.json`,
- * `installation_id`, `skills/.system/`, `app-server-daemon/`, `.tmp/`, `log/` and caches stay the
+ * `installation_id`, `skills/.system/`, `app-server-daemon/`, most of `.tmp/`, `log/` and caches stay the
  * account's own. SQLite state databases are shared directly through `CODEX_SQLITE_HOME` rather than
  * symlinked, so SQLite WAL/SHM sidecar files stay beside the primary's databases.
  */
 const SHARED: readonly MirrorEntry[] = [
   // Configuration, instructions, hooks, rules, prompts and plugins.
-  ...entries(["AGENTS.md", "AGENTS.override.md", "config.toml", "hooks.json", "rules", "prompts", "plugins"]),
+  ...entries(["AGENTS.md", "AGENTS.override.md", "config.toml", "hooks.json", "agents", "rules", "prompts", "plugins"]),
   // Conversations and prompt history, created up front so rollouts are shared from the start.
   ...entries(["sessions", "archived_sessions"], { createDir: true }),
   ...entries(["history.jsonl"]),
@@ -68,6 +69,7 @@ export function codexHarness(home: string): AccountHarness {
       if (dir) {
         next.CODEX_HOME = dir;
         if (!next.CODEX_SQLITE_HOME) next.CODEX_SQLITE_HOME = primaryDir;
+        return { env: next, wrap: codexWrap(primaryDir) };
       } else {
         if (next.CODEX_HOME !== undefined && addedDirs.includes(next.CODEX_HOME)) delete next.CODEX_HOME;
         if (next.CODEX_SQLITE_HOME === primaryDir) delete next.CODEX_SQLITE_HOME;
@@ -76,7 +78,17 @@ export function codexHarness(home: string): AccountHarness {
     },
 
     async mirror(dir) {
-      return mirrorEntries(primaryDir, dir, [...SHARED, ...(await skillEntries(primaryDir))]);
+      const shared = [...SHARED, ...(await skillEntries(primaryDir))];
+      // Never create a nested link through a redirected runtime directory.
+      const tmp = join(dir, ".tmp");
+      const redirected = await lstat(tmp).then(
+        (stat) => stat.isSymbolicLink(),
+        (err: NodeJS.ErrnoException) => err.code !== "ENOENT",
+      );
+      if (!redirected) shared.push({ path: ".tmp/bundled-marketplaces" });
+      const issues = await mirrorEntries(primaryDir, dir, shared);
+      if (redirected) issues.push(`${tmp} must be a private directory to share bundled marketplaces`);
+      return issues;
     },
 
     async email(dir) {
