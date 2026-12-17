@@ -1,5 +1,5 @@
 // @ts-nocheck
-// Copied from Paseo 0.21.5 (Apache-2.0, see server/vendor/LICENSE) by scripts/vendor-paseo-usage.sh,
+// Copied from Paseo 0.21.6 (Apache-2.0, see server/vendor/LICENSE) by scripts/vendor-paseo-usage.sh,
 // which added these three lines. Do not edit; rerun the script.
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
