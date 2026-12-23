@@ -1,12 +1,12 @@
 # paseo-multi-account
 
-Several logins on one harness setup in [Paseo](https://paseo.sh). Each Claude, Antigravity or Codex session runs on the account you pick, and a running Claude or Antigravity session can move to another account, for example after a usage limit, and continue its conversation.
+Several logins on one harness setup plus synced usage meters in [Paseo](https://paseo.sh). Each Claude, Antigravity or Codex session runs on the account you pick, and a running Claude or Antigravity session can move to another account, for example after a usage limit, and continue its conversation. The plugin also replaces Paseo's usage view with a unified Accounts & Usage screen and a collapsible sidebar summary synced across devices for all Paseo usage sources.
 
 An added account shares the first account's configuration, plugins, skills and conversations. Only the login differs, so every account behaves like the same harness.
 
 ## Requirements
 
-- **Paseo 0.20.3+** with `pluginsEnabled`.
+- **Paseo 0.22.4+** with `pluginsEnabled` and `paseo` reachable by the daemon (via `PASEO_CLI` or `PATH`) for usage reports and refreshes.
 - **Claude Code** (`claude`) for Claude accounts, **Antigravity's CLI** (`agy`) for Antigravity accounts, **Codex CLI** (`codex`) for Codex accounts, each on the daemon's `PATH`.
 - **Python 3.11+** as `python3` on the daemon’s `PATH` for Codex path overrides. Without it, added accounts still launch with the file links alone.
 - Developed and checked on Linux. The plugin links files with symbolic links and starts Antigravity through `/bin/sh`.
@@ -21,30 +21,31 @@ paseo plugin install git:hypnotox/paseo-multi-account
 Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop and phone) asks once whether to allow the plugin.
 
 - **Update:** `paseo plugin update multi-account`.
-- **Remove:** `paseo plugin remove multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk, but Paseo (seen on 0.20.3) deletes the plugin's settings: the list of added accounts, their labels and colours, and the default accounts. After a reinstall, add the accounts again with the same directories, which keep their logins. To keep the settings instead, copy `~/.paseo/plugin-settings/multi-account/accounts.json` before removing and put it back before installing.
+- **Remove:** `paseo plugin remove multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk, but Paseo deletes the plugin's settings: the list of added accounts, their labels and colours, the default accounts, and saved sidebar pins/order. After a reinstall, add the accounts again with the same directories, which keep their logins. To keep the settings instead, copy `~/.paseo/plugin-settings/multi-account/` (`accounts.json` and `pins.json`) before removing and put it back before installing.
 
 ## Add an account
 
 Account 1 of each provider is the login the harness already has: `~/.claude` for Claude, `~/.gemini` for Antigravity, `~/.codex` for Codex. Every further account gets a directory of its own.
 
-1. Open **Accounts** at the top of the sidebar, or *Open accounts* in the Command Center. Under the provider, press **Add account**, optionally type a **Label**, check the **Directory** (by default a sibling such as `~/.claude2`), and press **Add account 2**. The plugin creates the directory and links it to account 1.
+1. Open **Accounts** from the sidebar footer on desktop (or under **Plugins** near the top on a phone), or *Open accounts* in the Command Center. Under the provider, press **Add account**, optionally type a **Label**, check the **Directory** (by default a sibling such as `~/.claude2`), and press **Add account 2**. The plugin creates the directory and links it to account 1.
 2. The new account's card shows a sign-in notice with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
-3. Press **Refresh**. The card now shows the account's email and usage.
+3. Press the card's refresh button or **Refresh all**. The card now shows the account's email and usage.
 
 On the same page, **Make default** on a card sets the provider's default account, **Copy start** and **Copy login** copy the terminal commands to launch or sign in any non-conflicting account (including account 1, so you can re-login an account slot without replacing it), and **Edit** sets an account's label, colour and **Enabled** state or removes an added account.
 
-- **Disable an account:** turn **Enabled** off in **Edit**. A disabled account is hidden from new sessions, switching, background mirroring and added-account usage cards; if it was the default, the default moves to the first remaining enabled account. Existing sessions recorded on a disabled account keep running on it (and keep their pill so running Claude and Antigravity sessions can move to an enabled account).
-- **Disable a harness:** toggle the switch in the provider's header on the Accounts page (backed by Paseo's own provider setting). While disabled, the harness collapses on the Accounts page and disappears from Paseo's provider picker and default usage cards while keeping your accounts intact; trying to disable the last enabled account offers turning off the provider in Paseo instead.
-- **Remove an added account:** leaves its directory on disk by default; sessions recorded on it stay in Paseo and continue on the default account. Checking **Also delete `<dir>` on disk** in the confirmation removes the added directory (its login, caches and symlinks) without following links into account 1 or touching Paseo sessions; deletion is refused while a live session uses the account or if the directory overlaps another account. Removing the only enabled added account re-enables account 1 as the default.
+- **Disable an account:** turn **Enabled** off in **Edit**. A disabled account is hidden from new sessions, switching, background mirroring, added-account usage cards and the sidebar usage summary (its saved pins stay preserved if re-enabled); if it was the default, the default moves to the first remaining enabled account. Existing sessions recorded on a disabled account keep running on it (and keep their pill so running Claude and Antigravity sessions can move to an enabled account).
+- **Disable a harness:** toggle the switch in the provider's header on the Accounts page (backed by Paseo's own provider setting). While disabled, the harness collapses on the Accounts page and disappears from Paseo's provider picker, sidebar usage summary and default usage cards while keeping your accounts and saved pins intact; trying to disable the last enabled account offers turning off the provider in Paseo instead.
+- **Remove an added account:** leaves its directory on disk by default and clears its saved sidebar pin/order; sessions recorded on it stay in Paseo and continue on the default account. Checking **Also delete `<dir>` on disk** in the confirmation removes the added directory (its login, caches and symlinks) without following links into account 1 or touching Paseo sessions; deletion is refused while a live session uses the account or if the directory overlaps another account. Removing the only enabled added account re-enables account 1 as the default.
 
 An account shows as its number, such as **Account 2**, unless you give it a label of up to 24 characters, such as **Work**. Every account, account 1 included, has a card on the Accounts page: press **Edit**, type the label, and press **Save**; an empty label removes it. A label can change at any time; an account's number and directory stay fixed. The page keeps the number next to a label, because this README and the session metadata name accounts by number.
 
 ## Use
 
-- **New session:** the composer toolbar of a Claude, Antigravity or Codex draft shows the account, such as **Account 2** or its label. Press it to see every account with email, plan and usage, and pick one before the first message. On a phone, open the composer's overflow sheet and pick the account there by its label, or by its number when it has none.
+- **New session:** the composer toolbar of a Claude, Antigravity or Codex draft shows the account, such as **Account 2** or its label. Press it to see every account with email, plan, live quota and an inline refresh button, and pick one before the first message. On a phone, open the composer's overflow sheet and pick the account there by its label, or by its number when it has none.
 - **Running session:** a pill above the input shows the session's account. For Claude and Antigravity, press it and pick another account to move the session; the plugin reopens it and the conversation continues (stop a running turn first). For Codex, the pill is read-only and sessions stay on their starting account.
 - **Default account:** a session created without a pick records its provider's default and keeps it, even if the default changes later.
-- **Usage:** Paseo's usage modal shows a card per account. Antigravity cards load only on **Refresh**, like Paseo's own.
+- **Sidebar usage summary:** the **Accounts** sidebar row sits at the bottom of the desktop sidebar (and under **Plugins** near the top on phones) with a chevron button on the right to expand or collapse the usage summary. Expanded state defaults to open and is remembered per device; collapsing stops background usage polling when the Accounts screen is closed. Managed accounts show their `#N` in their configured colour, percentages show quota used (`—` when unavailable, `*` for a previous reading), and the right column shows sync age (`now`, `15m`, `2h`, `1d`). Hovering a desktop row swaps sync age for a per-account reload button; phones keep a clean single tap target. Turn off Paseo's built-in **Settings → Sidebar → Usage** on each device to avoid showing both summaries.
+- **Accounts & Sidebar tabs:** the **Accounts** tab compares managed accounts (with labels, colours, login emails, quota bars, balances, reset times, sync age, mirror/sign-in notices and actions) alongside any other enabled Paseo usage sources (such as OpenCode Go or Copilot) in a 2-column grid, with per-card reload and **Refresh all**. The **Sidebar** tab chooses which metric chips appear in the sidebar and reorders accounts across devices (uncheck every chip to hide an account while keeping its order). Antigravity cards refresh on demand (**Fetch**, card reload or **Refresh all**).
 
 A provider shows no chip or pill when only account 1 is enabled and no running session is on another account. When the single enabled account is an added account, or a running session sits on a disabled account, the chip or pill stays visible so you can see which login it uses.
 
@@ -95,7 +96,7 @@ With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), a handoff
 - Account 1 is always the harness's default directory. A primary login in a custom `CLAUDE_CONFIG_DIR` or `CODEX_HOME` is not supported.
 - Running Codex sessions do not switch accounts mid-conversation: OpenAI binds encrypted reasoning items in Codex rollouts to the originating account/organization, so resuming a thread on another login can fail. Start a new session to use another account.
 - Codex email detection and usage cards require file-backed credentials (`auth.json`, Codex's default on Linux). With `cli_auth_credentials_store = "keyring"`, Codex still isolates logins per `CODEX_HOME`, but the plugin cannot read the email or show a usage card.
-- Labels do not reach Paseo's usage modal, which names a card by its login's email.
+- Labels appear in this plugin's Accounts screen, Sidebar tab, pickers and accessibility labels, but do not reach Paseo's own built-in usage modal, which names a card by its login's email.
 - A new account takes the lowest free number. Sessions recorded on a removed account run on the default account, and on an account added later under the same number.
 - Paseo's own Claude or Codex usage card shows an added account's login itself once an app has opened the context details of a session on that account. The plugin then hides its own card for the account. For up to about a minute after the details are first opened, the login can show twice. For up to about two minutes after that session ends, the account can be missing from the usage modal; **Refresh** does not shorten this.
 
