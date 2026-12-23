@@ -57,13 +57,15 @@ async function linkEntry(source: string, target: string, { replaceFile, createDi
   return null;
 }
 
+/** True when `child` is the same path as `parent` or lies inside it. */
+export function isSameOrAncestor(parent: string, child: string): boolean {
+  const path = relative(parent, child);
+  return !(path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path));
+}
+
 /** True when the directories are the same or one holds the other. */
-function overlaps(a: string, b: string): boolean {
-  const inside = (parent: string, child: string) => {
-    const path = relative(parent, child);
-    return !(path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path));
-  };
-  return inside(a, b) || inside(b, a);
+export function overlaps(a: string, b: string): boolean {
+  return isSameOrAncestor(a, b) || isSameOrAncestor(b, a);
 }
 
 /** The path with links resolved, including dangling links whose target does not exist yet. */

@@ -14,8 +14,20 @@ const entries = (names: readonly string[], options: Omit<MirrorEntry, "path"> = 
  * symlinked, so SQLite WAL/SHM sidecar files stay beside the primary's databases.
  */
 const SHARED: readonly MirrorEntry[] = [
-  // Configuration, instructions, hooks, rules, prompts and plugins.
-  ...entries(["AGENTS.md", "AGENTS.override.md", "config.toml", "hooks.json", "agents", "rules", "prompts", "plugins"]),
+  // Configuration, instructions, hooks, memories, themes, rules, prompts and plugins.
+  ...entries([
+    "AGENTS.md",
+    "AGENTS.override.md",
+    "config.toml",
+    "hooks.json",
+    "hooks",
+    "agents",
+    "memories",
+    "themes",
+    "rules",
+    "prompts",
+    "plugins",
+  ]),
   // Conversations and prompt history, created up front so rollouts are shared from the start.
   ...entries(["sessions", "archived_sessions"], { createDir: true }),
   ...entries(["history.jsonl"]),
@@ -101,6 +113,8 @@ export function codexHarness(home: string): AccountHarness {
       }
     },
 
-    signInCommand: (dir) => `env CODEX_HOME=${shellWord(dir)} codex login`,
+    signInCommand: (dir) => (dir ? `env CODEX_HOME=${shellWord(dir)} codex login` : "codex login"),
+
+    launchCommand: (dir) => (dir ? `env CODEX_HOME=${shellWord(dir)} CODEX_SQLITE_HOME=${shellWord(primaryDir)} codex` : "codex"),
   };
 }

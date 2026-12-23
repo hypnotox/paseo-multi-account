@@ -19,12 +19,13 @@ import {
   accountSettingsFeed,
   CAN_SWITCH_RUNNING,
   DEFAULT_SETTINGS,
-  hasChoice,
+  enabledAccountsOf,
   isAccountProvider,
   PROVIDER_LABEL,
   type Provider,
   recordedAccount,
   resolveAccount,
+  showSessionPill,
 } from "../shared/accounts";
 import { AccountList } from "./account-list";
 
@@ -57,7 +58,9 @@ interface Entry {
 function AccountPillIcon({ spec, size }: { spec: PillSpec; size: number }) {
   const state = useSettings(accountSettings);
   const settings = state.status === "ready" ? state.values : DEFAULT_SETTINGS;
-  return <Icon name="UserRound" size={size} color={accountColor(resolveAccount(settings, spec.provider, spec.account))} />;
+  const resolved = resolveAccount(settings, spec.provider, spec.account);
+  if (!resolved) return null;
+  return <Icon name="UserRound" size={size} color={accountColor(resolved)} />;
 }
 
 function pillButton(spec: PillSpec) {
@@ -84,8 +87,9 @@ export function startPills(client: PluginClientContext): () => void {
   };
 
   const specOf = (agent: AgentSnapshot): PillSpec | null => {
-    if (!agent.workspaceId || !isAccountProvider(agent.provider) || !hasChoice(settings, agent.provider)) return null;
+    if (!agent.workspaceId || !isAccountProvider(agent.provider)) return null;
     const account = resolveAccount(settings, agent.provider, recordedAccount(agent.metadata, agent.provider));
+    if (!account || !showSessionPill(settings, agent.provider, account)) return null;
     return { workspaceId: agent.workspaceId, provider: agent.provider, account: account.id, name: accountName(account) };
   };
 
@@ -176,12 +180,15 @@ function AccountPopover(props: PluginButtonContentProps) {
 
   const provider = agent.provider;
   const key = ACCOUNT_KEY[provider];
-  const current = resolveAccount(settings, provider, recordedAccount(agent.metadata, provider)).id;
+  const currentAccount = resolveAccount(settings, provider, recordedAccount(agent.metadata, provider));
+  if (!currentAccount) return <Loading />;
+  const current = currentAccount.id;
+  const enabledTargets = enabledAccountsOf(settings, provider);
   const running = agent.status === "running";
   const canSwitch = CAN_SWITCH_RUNNING[provider];
 
   const pick = (target: Account) => {
-    if (!canSwitch || target.id === current || switching) return props.close();
+    if (!canSwitch || target.disabled || target.id === current || switching) return props.close();
     setSwitching(target);
     const handle = paseo.agents.ref(agent.id);
     (async () => {
@@ -201,13 +208,20 @@ function AccountPopover(props: PluginButtonContentProps) {
     });
   };
 
+  const hasOtherEnabled = enabledTargets.some((target) => target.id !== current);
   const note = !canSwitch
     ? `Running ${PROVIDER_LABEL[provider]} sessions stay on their starting account. Start a new session to use another account.`
     : running
       ? "Stop the running turn to switch accounts."
       : switching
         ? `Moving to ${accountName(switching)}…`
-        : "Switching reopens the session; the conversation continues.";
+        : enabledTargets.length === 0
+          ? "No accounts are enabled. Manage accounts on the Accounts page."
+          : !hasOtherEnabled
+            ? "Only one account is enabled. Manage accounts on the Accounts page."
+            : currentAccount.disabled
+              ? "This account is disabled. Pick an enabled account to move this session."
+              : "Switching reopens the session; the conversation continues.";
   return (
     <AccountList
       theme={props.theme}

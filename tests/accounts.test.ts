@@ -4,17 +4,28 @@ import {
   accountName,
   accountSettings,
   accountsOf,
+  addAccount,
   CAN_SWITCH_RUNNING,
   DEFAULT_SETTINGS,
   defaultAccount,
-  hasChoice,
+  enabledAccountsOf,
+  isLastEnabledAccount,
   labelProblem,
   newAccount,
   PRIMARY_ACCOUNT,
+  removeAccount,
   resolveAccount,
+  resolveDraftAccount,
+  setDefaultAccount,
+  showDraftChip,
+  showSessionPill,
+  updateAccount,
+  willReenablePrimaryOnRemove,
 } from "../shared/accounts.ts";
 
 const parse = (values: unknown) => accountSettings.schema.safeParse(values);
+const apply = (base: AccountSettings, provider: "claude" | "antigravity" | "codex", next: unknown): AccountSettings =>
+  accountSettings.schema.parse({ ...base, [provider]: next });
 
 /** Claude with accounts 2 and 3 added and 3 as the default; Antigravity untouched. */
 const settings: AccountSettings = accountSettings.schema.parse({
@@ -30,9 +41,11 @@ const settings: AccountSettings = accountSettings.schema.parse({
 
 describe("settings", () => {
   it("start with only the primary account of each provider", () => {
-    expect(accountsOf(DEFAULT_SETTINGS, "claude")).toEqual([{ id: PRIMARY_ACCOUNT, color: "orange", dir: null, label: null }]);
-    expect(hasChoice(DEFAULT_SETTINGS, "antigravity")).toBe(false);
-    expect(hasChoice(DEFAULT_SETTINGS, "codex")).toBe(false);
+    expect(accountsOf(DEFAULT_SETTINGS, "claude")).toEqual([
+      { id: PRIMARY_ACCOUNT, color: "orange", dir: null, label: null, disabled: false },
+    ]);
+    expect(showDraftChip(DEFAULT_SETTINGS, "antigravity")).toBe(false);
+    expect(showDraftChip(DEFAULT_SETTINGS, "codex")).toBe(false);
     expect(CAN_SWITCH_RUNNING).toEqual({ claude: true, antigravity: true, codex: false });
   });
 
@@ -51,25 +64,39 @@ describe("settings", () => {
       expect(parse({ claude: { added: [{ id: "2", color: "blue", dir }] } }).success).toBe(false);
     }
   });
+
+  it("omit disabled flags when false so stored settings remain minimal plain JSON", () => {
+    const parsed = parse({
+      claude: {
+        primaryDisabled: false,
+        added: [{ id: "2", color: "blue", dir: "~/.claude2", disabled: false }],
+      },
+    });
+    expect(parsed.success).toBe(true);
+    if (!parsed.success) return;
+    expect(parsed.data.claude).not.toHaveProperty("primaryDisabled");
+    expect(parsed.data.claude.added[0]).not.toHaveProperty("disabled");
+    expect(JSON.parse(JSON.stringify(parsed.data))).toStrictEqual(parsed.data);
+  });
 });
 
 describe("accounts", () => {
   it("list the primary first, then the added ones", () => {
     expect(accountsOf(settings, "claude").map((account) => account.id)).toEqual(["1", "2", "3"]);
-    expect(accountsOf(settings, "claude")[0]).toEqual({ id: "1", color: "green", dir: null, label: null });
+    expect(accountsOf(settings, "claude")[0]).toEqual({ id: "1", color: "green", dir: null, label: null, disabled: false });
   });
 
   it("resolve a session to its recorded account, or to the default without a usable record", () => {
-    expect(resolveAccount(settings, "claude", "2").dir).toBe("~/.claude2");
-    expect(resolveAccount(settings, "claude", "1").dir).toBeNull();
+    expect(resolveAccount(settings, "claude", "2")?.dir).toBe("~/.claude2");
+    expect(resolveAccount(settings, "claude", "1")?.dir).toBeNull();
     // Never recorded, and recorded on an account that was removed since.
-    expect(resolveAccount(settings, "claude", undefined).id).toBe("3");
-    expect(resolveAccount(settings, "claude", "7").id).toBe("3");
+    expect(resolveAccount(settings, "claude", undefined)?.id).toBe("3");
+    expect(resolveAccount(settings, "claude", "7")?.id).toBe("3");
   });
 
   it("default to the primary when the configured default was removed", () => {
     const removed: AccountSettings = { ...settings, claude: { ...settings.claude, added: [] } };
-    expect(defaultAccount(removed, "claude").id).toBe(PRIMARY_ACCOUNT);
+    expect(defaultAccount(removed, "claude")?.id).toBe(PRIMARY_ACCOUNT);
   });
 
   it("propose the lowest free number with an unused colour and a sibling directory", () => {
@@ -79,6 +106,95 @@ describe("accounts", () => {
     expect(newAccount(DEFAULT_SETTINGS, "codex").dir).toBe("~/.codex2");
     const gap: AccountSettings = { ...settings, claude: { ...settings.claude, added: settings.claude.added.slice(1) } };
     expect(newAccount(gap, "claude").id).toBe("2");
+  });
+});
+
+describe("disabled accounts", () => {
+  it("keeps existing recorded sessions on a disabled account while routing drafts and new sessions to an enabled account", () => {
+    const disabledTwo = apply(settings, "claude", updateAccount(settings, "claude", "2", { label: "", color: "blue", disabled: true }));
+    expect(enabledAccountsOf(disabledTwo, "claude").map((a) => a.id)).toEqual(["1", "3"]);
+    expect(resolveAccount(disabledTwo, "claude", "2")).toMatchObject({ id: "2", disabled: true });
+    expect(resolveDraftAccount(disabledTwo, "claude", "2")).toMatchObject({ id: "3", disabled: false });
+    expect(resolveDraftAccount(disabledTwo, "claude", "1")).toMatchObject({ id: "1", disabled: false });
+  });
+
+  it("returns null from resolvers when every account is disabled unless an existing session matches a recorded account", () => {
+    const allDisabled = accountSettings.schema.parse({
+      claude: {
+        primaryDisabled: true,
+        added: [{ id: "2", color: "blue", dir: "~/.claude2", disabled: true }],
+      },
+    });
+    expect(defaultAccount(allDisabled, "claude")).toBeNull();
+    expect(resolveDraftAccount(allDisabled, "claude", "2")).toBeNull();
+    expect(resolveAccount(allDisabled, "claude", null)).toBeNull();
+    expect(resolveAccount(allDisabled, "claude", "9")).toBeNull();
+    expect(resolveAccount(allDisabled, "claude", "1")).toMatchObject({ id: "1", disabled: true });
+    expect(resolveAccount(allDisabled, "claude", "2")).toMatchObject({ id: "2", disabled: true });
+  });
+
+  it("permanently reassigns the default account when disabling or removing the current default", () => {
+    // Account 3 is default; disabling 3 moves default to 1 (first remaining enabled).
+    const disabledThree = apply(settings, "claude", updateAccount(settings, "claude", "3", { label: "", color: "pink", disabled: true }));
+    expect(disabledThree.claude.defaultAccount).toBe("1");
+    // Re-enabling 3 keeps 1 as default.
+    const reenabledThree = apply(
+      disabledThree,
+      "claude",
+      updateAccount(disabledThree, "claude", "3", { label: "", color: "pink", disabled: false }),
+    );
+    expect(reenabledThree.claude.defaultAccount).toBe("1");
+
+    // Disabling primary when it is default moves default to account 2.
+    const disabledPrimary = apply(
+      disabledThree,
+      "claude",
+      updateAccount(disabledThree, "claude", "1", { label: "", color: "green", disabled: true }),
+    );
+    expect(disabledPrimary.claude.defaultAccount).toBe("2");
+    expect(isLastEnabledAccount(disabledPrimary, "claude", "2")).toBe(true);
+
+    // Removing the only enabled added account re-enables Account 1 as default.
+    expect(willReenablePrimaryOnRemove(disabledPrimary, "claude", "2")).toBe(true);
+    const afterRemove = apply(disabledPrimary, "claude", removeAccount(disabledPrimary, "claude", "2"));
+    expect(afterRemove.claude.primaryDisabled).toBeUndefined();
+    expect(afterRemove.claude.defaultAccount).toBe("1");
+    expect(enabledAccountsOf(afterRemove, "claude").map((a) => a.id)).toEqual(["1"]);
+  });
+
+  it("refuses to make a disabled account the default and preserves enabled default on add", () => {
+    const disabledTwo = apply(settings, "claude", updateAccount(settings, "claude", "2", { label: "", color: "blue", disabled: true }));
+    const unchanged = apply(disabledTwo, "claude", setDefaultAccount(disabledTwo, "claude", "2"));
+    expect(unchanged.claude.defaultAccount).toBe("3");
+    const changed = apply(disabledTwo, "claude", setDefaultAccount(disabledTwo, "claude", "1"));
+    expect(changed.claude.defaultAccount).toBe("1");
+    const withFour = apply(changed, "claude", addAccount(changed, "claude", { id: "4", color: "purple", dir: "~/.claude4" }));
+    expect(withFour.claude.defaultAccount).toBe("1");
+    expect(withFour.claude.added.map((a) => a.id)).toEqual(["2", "3", "4"]);
+  });
+
+  it("keeps showing draft chip and session pill when one non-primary account is enabled or a session runs on a disabled account", () => {
+    // Only primary enabled + disabled added account: hide draft chip and primary pill, show pill for session on disabled 2.
+    const onlyPrimaryEnabled = accountSettings.schema.parse({
+      claude: { added: [{ id: "2", color: "blue", dir: "~/.claude2", disabled: true }] },
+    });
+    expect(showDraftChip(onlyPrimaryEnabled, "claude")).toBe(false);
+    const [primary, disabledTwo] = accountsOf(onlyPrimaryEnabled, "claude");
+    expect(primary && showSessionPill(onlyPrimaryEnabled, "claude", primary)).toBe(false);
+    expect(disabledTwo && showSessionPill(onlyPrimaryEnabled, "claude", disabledTwo)).toBe(true);
+
+    // Only added account 2 enabled (primary disabled): keep showing draft chip and both pills.
+    const onlyAddedEnabled = accountSettings.schema.parse({
+      claude: {
+        primaryDisabled: true,
+        defaultAccount: "2",
+        added: [{ id: "2", color: "blue", dir: "~/.claude2" }],
+      },
+    });
+    expect(showDraftChip(onlyAddedEnabled, "claude")).toBe(true);
+    const [disabledPrimary, enabledTwo] = accountsOf(onlyAddedEnabled, "claude");
+    expect(disabledPrimary && showSessionPill(onlyAddedEnabled, "claude", disabledPrimary)).toBe(true);
+    expect(enabledTwo && showSessionPill(onlyAddedEnabled, "claude", enabledTwo)).toBe(true);
   });
 });
 
@@ -105,8 +221,10 @@ describe("labels", () => {
     if (!parsed.success) return;
     expect(accountsOf(parsed.data, "claude").map((account) => account.label)).toEqual(["Personal", "Work"]);
     expect(names(parsed.data)).toEqual(["Personal", "Work"]);
-    expect(accountName(resolveAccount(parsed.data, "claude", "2"))).toBe("Work");
-    expect(accountName(defaultAccount(parsed.data, "claude"))).toBe("Personal");
+    const resolved = resolveAccount(parsed.data, "claude", "2");
+    const fallback = defaultAccount(parsed.data, "claude");
+    expect(resolved ? accountName(resolved) : null).toBe("Work");
+    expect(fallback ? accountName(fallback) : null).toBe("Personal");
     // The other provider's accounts keep their own names.
     expect(accountsOf(parsed.data, "antigravity").map(accountName)).toEqual(["Account 1"]);
   });

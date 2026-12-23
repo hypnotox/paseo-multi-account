@@ -14,9 +14,12 @@ const fakeJwt = (payload: Record<string, unknown>) =>
   `eyJ0eXAiOiJKV1QifQ.${Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")}.sig`;
 
 describe("the Codex harness", () => {
-  it("shares configuration, plugins, local skills and sessions while keeping account-owned files separate", async () => {
+  it("shares configuration, plugins, memories, themes, hooks, local skills and sessions while keeping account-owned files separate", async () => {
     for (const dir of [
       "agents",
+      "hooks",
+      "memories",
+      "themes",
       ".tmp/bundled-marketplaces",
       "rules",
       "prompts",
@@ -40,6 +43,9 @@ describe("the Codex harness", () => {
       "AGENTS.override.md",
       "config.toml",
       "hooks.json",
+      "hooks",
+      "memories",
+      "themes",
       "history.jsonl",
       "agents",
       ".tmp/bundled-marketplaces",
@@ -107,8 +113,12 @@ describe("the Codex harness", () => {
     expect(await harness.email(home(".codex2"))).toBeNull();
   });
 
-  it("formats a portable sign-in command", () => {
-    expect(codexHarness(temp.dir).signInCommand("/tmp/my codex")).toBe("env CODEX_HOME='/tmp/my codex' codex login");
+  it("formats portable sign-in and launch commands for primary and added accounts", () => {
+    const harness = codexHarness(temp.dir);
+    expect(harness.signInCommand(null)).toBe("codex login");
+    expect(harness.signInCommand("/tmp/my codex")).toBe("env CODEX_HOME='/tmp/my codex' codex login");
+    expect(harness.launchCommand(null)).toBe("codex");
+    expect(harness.launchCommand("/tmp/my codex")).toBe(`env CODEX_HOME='/tmp/my codex' CODEX_SQLITE_HOME=${home(".codex")} codex`);
   });
 });
 

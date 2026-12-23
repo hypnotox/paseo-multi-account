@@ -7,7 +7,7 @@ An added account shares the first account's configuration, plugins, skills and c
 ## Requirements
 
 - **Paseo 0.20.3+** with `pluginsEnabled`.
-- **Claude Code** (`claude`) for Claude accounts, **Antigravity's CLI** (`agy` 1.5) for Antigravity accounts, **Codex CLI** (`codex`) for Codex accounts, each on the daemon's `PATH`.
+- **Claude Code** (`claude`) for Claude accounts, **Antigravity's CLI** (`agy`) for Antigravity accounts, **Codex CLI** (`codex`) for Codex accounts, each on the daemon's `PATH`.
 - **Python 3.11+** as `python3` on the daemon’s `PATH` for Codex path overrides. Without it, added accounts still launch with the file links alone.
 - Developed and checked on Linux. The plugin links files with symbolic links and starts Antigravity through `/bin/sh`.
 
@@ -31,7 +31,11 @@ Account 1 of each provider is the login the harness already has: `~/.claude` for
 2. The new account's card shows a sign-in notice with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
 3. Press **Refresh**. The card now shows the account's email and usage.
 
-On the same page, **Make default** on a card sets the provider's default account, and **Edit** sets an account's label and colour or removes it. Removing leaves its directory on disk; sessions recorded on it continue on the default account.
+On the same page, **Make default** on a card sets the provider's default account, **Copy start** and **Copy login** copy the terminal commands to launch or sign in any non-conflicting account (including account 1, so you can re-login an account slot without replacing it), and **Edit** sets an account's label, colour and **Enabled** state or removes an added account.
+
+- **Disable an account:** turn **Enabled** off in **Edit**. A disabled account is hidden from new sessions, switching, background mirroring and added-account usage cards; if it was the default, the default moves to the first remaining enabled account. Existing sessions recorded on a disabled account keep running on it (and keep their pill so running Claude and Antigravity sessions can move to an enabled account).
+- **Disable a harness:** toggle the switch in the provider's header on the Accounts page (backed by Paseo's own provider setting). While disabled, the harness collapses on the Accounts page and disappears from Paseo's provider picker and default usage cards while keeping your accounts intact; trying to disable the last enabled account offers turning off the provider in Paseo instead.
+- **Remove an added account:** leaves its directory on disk by default; sessions recorded on it stay in Paseo and continue on the default account. Checking **Also delete `<dir>` on disk** in the confirmation removes the added directory (its login, caches and symlinks) without following links into account 1 or touching Paseo sessions; deletion is refused while a live session uses the account or if the directory overlaps another account. Removing the only enabled added account re-enables account 1 as the default.
 
 An account shows as its number, such as **Account 2**, unless you give it a label of up to 24 characters, such as **Work**. Every account, account 1 included, has a card on the Accounts page: press **Edit**, type the label, and press **Save**; an empty label removes it. A label can change at any time; an account's number and directory stay fixed. The page keeps the number next to a label, because this README and the session metadata name accounts by number.
 
@@ -42,7 +46,7 @@ An account shows as its number, such as **Account 2**, unless you give it a labe
 - **Default account:** a session created without a pick records its provider's default and keeps it, even if the default changes later.
 - **Usage:** Paseo's usage modal shows a card per account. Antigravity cards load only on **Refresh**, like Paseo's own.
 
-A provider with only account 1 shows no chip and no pill.
+A provider shows no chip or pill when only account 1 is enabled and no running session is on another account. When the single enabled account is an added account, or a running session sits on a disabled account, the chip or pill stays visible so you can see which login it uses.
 
 ## What an added account shares
 
@@ -50,9 +54,9 @@ Account 1 is the source. The plugin links the added account's directory to it wh
 
 | | Shared with account 1 | The account's own |
 |---|---|---|
-| **Claude** | `CLAUDE.md`, `settings.json`, `keybindings.json`, `hooks/`, `agents/`, `commands/`, `output-styles/`, `rules/`; plugins (`cache/`, `marketplaces/`, `data/` and the registry files); local skills; conversations and their state (`projects/`, `file-history/`, `session-env/`, `shell-snapshots/`, `todos/`, `tasks/`, `plans/`, `paste-cache/`, `history.jsonl`); from `.claude.json`: MCP servers, project trust, preferences | credentials; identity, entitlement and account caches in `.claude.json`; `plugins/synced/`, `skills/synced/`, `plugins/store/`, `sessions/` |
-| **Antigravity** | `config/` (settings, instructions, MCP servers, plugins, projects); in `antigravity-cli/`: `brain/`, `conversations/`, `annotations/`, `implicit/`, `presence/`, `mcp/`, `plugin_data/`, `settings.json`, `history.jsonl` | the sign-in token, logs, caches, summary databases, updater and daemon state |
-| **Codex** | `AGENTS.md`, `AGENTS.override.md`, `config.toml`, `hooks.json`, `agents/`, `.tmp/bundled-marketplaces/`, `rules/`, `prompts/`, `plugins/`, local skills; conversations and prompt history (`sessions/`, `archived_sessions/`, `history.jsonl`); SQLite state databases via `CODEX_SQLITE_HOME` | `auth.json`, `installation_id`, `skills/.system/`, `app-server-daemon/`, the rest of `.tmp/`, `log/`, caches |
+| **Claude** | `CLAUDE.md`, `settings.json`, `keybindings.json`, `hooks/`, `agents/`, `agent-memory/`, `commands/`, `output-styles/`, `rules/`; plugins (`cache/`, `marketplaces/`, `data/` and the registry files); local skills; conversations and their state (`projects/`, `file-history/`, `session-env/`, `shell-snapshots/`, `todos/`, `tasks/`, `plans/`, `paste-cache/`, `history.jsonl`); from `.claude.json`: MCP servers, project trust, preferences | credentials; identity, entitlement and account caches in `.claude.json`; `plugins/synced/`, `skills/synced/`, `plugins/store/`, `sessions/` |
+| **Antigravity** | `config/` (settings, instructions, MCP servers, plugins, projects); `GEMINI.md`; in `antigravity-cli/`: `brain/`, `conversations/`, `annotations/`, `implicit/`, `presence/`, `mcp/`, `plugin_data/`, `keybindings.json`, local `skills/`, `settings.json`, `history.jsonl` | the sign-in token, logs, caches, summary databases, updater and daemon state |
+| **Codex** | `AGENTS.md`, `AGENTS.override.md`, `config.toml`, `hooks.json`, `hooks/`, `agents/`, `memories/`, `themes/`, `.tmp/bundled-marketplaces/`, `rules/`, `prompts/`, `plugins/`, local skills; conversations and prompt history (`sessions/`, `archived_sessions/`, `history.jsonl`); SQLite state databases via `CODEX_SQLITE_HOME` | `auth.json`, `installation_id`, `skills/.system/`, `app-server-daemon/`, the rest of `.tmp/`, `log/`, caches |
 
 - **Change configuration on account 1.** A change through a link is a change to account 1 and reaches every account. MCP servers, project trust and preferences in an added account's `.claude.json` are replaced by account 1's at the next mirror.
 - **A directory that already has content keeps it, with one exception.** Where a link belongs, the plugin leaves a file or a non-empty directory of the account and lists it under **Not fully mirrored** on the account's card; move the content to account 1 and delete it to share. **The exception:** the harnesses rewrite some files by renaming, which turns a link into a copy, so the plugin replaces a regular file there by the link without asking. These are Claude's `plugins/installed_plugins.json`, `known_marketplaces.json` and `blocklist.json`, and Antigravity's `antigravity-cli/settings.json` and `history.jsonl`. If you add a directory that was a login of its own before, back these files up first.

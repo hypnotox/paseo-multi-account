@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -12,6 +12,7 @@ import {
   accountSettingsFeed,
   CLAUDE_USAGE_SOURCE,
   CODEX_USAGE_SOURCE,
+  cleanupAccountRpc,
 } from "../shared/accounts.ts";
 import { cardDirs, codexCardDirs, isolateLogins, signInClaude, signInCodex, tempDir } from "./helpers.ts";
 
@@ -89,8 +90,31 @@ function start(initial: AccountSettings) {
 
   /** Agent metadata by id, as the plugin reads and writes it through Paseo. */
   const metadata = new Map<string, Record<string, unknown>>();
+  /** Live agents returned by `paseo.agents.list()`. */
+  const liveAgents: {
+    id: string;
+    provider: string;
+    status: string;
+    archivedAt?: string | null;
+    metadata?: Record<string, unknown>;
+  }[] = [];
+  let rejectBackgroundList = false;
+  let listPageSize = 200;
   const paseo = {
     agents: {
+      list: async (options?: { page?: { limit?: number; cursor?: string }; filter?: { includeBackground?: boolean } }) => {
+        if (rejectBackgroundList && options?.filter?.includeBackground) {
+          throw new Error("background filter unsupported");
+        }
+        const offset = options?.page?.cursor ? Number(options.page.cursor) : 0;
+        const limit = Math.min(options?.page?.limit ?? 200, listPageSize);
+        const slice = liveAgents.slice(offset, offset + limit);
+        const next = offset + slice.length;
+        return {
+          entries: slice.map((agent) => ({ agent })),
+          pageInfo: { hasMore: next < liveAgents.length, nextCursor: next < liveAgents.length ? String(next) : null },
+        };
+      },
       ref: (id: string) => ({
         refresh: async () => ({ agent: { metadata: metadata.get(id) ?? {} } }),
         setMetadata: async (patch: Record<string, unknown>) => void metadata.set(id, { ...metadata.get(id), ...patch }),
@@ -101,6 +125,11 @@ function start(initial: AccountSettings) {
 
   return {
     metadata,
+    liveAgents,
+    setListBehavior(opts: { rejectBackgroundList?: boolean; listPageSize?: number }) {
+      if (opts.rejectBackgroundList !== undefined) rejectBackgroundList = opts.rejectBackgroundList;
+      if (opts.listPageSize !== undefined) listPageSize = opts.listPageSize;
+    },
     hook,
     /** Opens a session and returns what the plugin made of the request. */
     open: (request: { provider: string; metadata?: Record<string, unknown>; env?: Record<string, string>; purpose?: string }) =>
@@ -125,9 +154,19 @@ function start(initial: AccountSettings) {
       return codexCardDirs((await listing) ?? []);
     },
     info: (provider: string, withUsage = false) =>
-      handlers.get(accountInfoRpc.name)?.({ provider, withUsage } as never, {} as never) as Promise<{
-        accounts: { id: string; email: string | null; usage?: unknown; signIn: string | null; blocked: boolean; issues: string[] }[];
+      handlers.get(accountInfoRpc.name)?.({ provider, withUsage } as never, { paseo } as never) as Promise<{
+        accounts: {
+          id: string;
+          email: string | null;
+          usage?: unknown;
+          signIn: string | null;
+          launch: string | null;
+          blocked: boolean;
+          issues: string[];
+        }[];
       }>,
+    cleanup: (provider: string, accountId: string) =>
+      handlers.get(cleanupAccountRpc.name)?.({ provider, accountId } as never, { paseo } as never) as Promise<{ removed: boolean }>,
     /** Subscribes to the settings feed the way Paseo does: a handler's settled promise closes the subscription. */
     async feed(onEvent: (values: AccountSettings) => void) {
       let open = true;
@@ -405,9 +444,17 @@ describe("account info", () => {
       ["2", "two@example.com"],
       ["3", null],
     ]);
-    expect(accounts[0]).toMatchObject({ signIn: null, blocked: false, issues: [] });
-    expect(accounts[1]?.blocked).toBe(false);
-    expect(accounts[2]).toMatchObject({ blocked: false, signIn: expect.stringContaining(home("elsewhere", "claude-three")) });
+    expect(accounts[0]).toMatchObject({ signIn: "claude auth login", launch: "claude", blocked: false, issues: [] });
+    expect(accounts[1]).toMatchObject({
+      blocked: false,
+      signIn: `env CLAUDE_CONFIG_DIR=${home(".claude2")} claude auth login`,
+      launch: `env CLAUDE_CONFIG_DIR=${home(".claude2")} claude`,
+    });
+    expect(accounts[2]).toMatchObject({
+      blocked: false,
+      signIn: expect.stringContaining(home("elsewhere", "claude-three")),
+      launch: expect.stringContaining(home("elsewhere", "claude-three")),
+    });
     // Account 2 keeps its own settings.json, which is reported, and gets the primary's shared profile keys.
     expect(accounts[1]?.issues).toHaveLength(1);
     expect(accounts[1]?.issues[0]).toContain(home(".claude2", "settings.json"));
@@ -439,7 +486,184 @@ describe("account info", () => {
       ["1", "codex-one@example.com"],
       ["2", "codex-two@example.com"],
     ]);
-    expect(accounts[0]?.signIn).toBeNull();
+    expect(accounts[0]?.signIn).toBe("codex login");
+    expect(accounts[0]?.launch).toBe("codex");
     expect(accounts[1]?.signIn).toBe(`env CODEX_HOME=${home(".codex2")} codex login`);
+    expect(accounts[1]?.launch).toBe(`env CODEX_HOME=${home(".codex2")} CODEX_SQLITE_HOME=${home(".codex")} codex`);
+  });
+});
+
+describe("disabled accounts on the server", () => {
+  it("soft-disables existing sessions while routing new sessions, stale drafts and handoffs to enabled accounts", async () => {
+    const base = configured();
+    const settings = accountSettings.schema.parse({
+      ...base,
+      claude: {
+        ...base.claude,
+        defaultAccount: "3",
+        added: base.claude.added.map((a) => (a.id === "2" ? { ...a, disabled: true } : a)),
+      },
+    });
+    const { hook, open, metadata, info, claudeCards } = start(settings);
+    await settle();
+
+    // Startup mirror skips disabled account 2 and mirrors enabled account 3.
+    expect(() => lstatSync(home(".claude2"))).toThrow();
+    expect(linkTarget(home("elsewhere", "claude-three", "settings.json"))).toBe(home(".claude", "settings.json"));
+
+    // accounts.info skips mirroring disabled account 2 but still reports its commands.
+    const { accounts } = await info("claude");
+    expect(accounts[1]).toMatchObject({
+      id: "2",
+      blocked: false,
+      issues: [],
+      signIn: `env CLAUDE_CONFIG_DIR=${home(".claude2")} claude auth login`,
+      launch: `env CLAUDE_CONFIG_DIR=${home(".claude2")} claude`,
+    });
+    expect(() => lstatSync(home(".claude2"))).toThrow();
+
+    // Usage sources exclude disabled added accounts.
+    signInClaude(home(".claude2"));
+    signInClaude(home("elsewhere", "claude-three"));
+    expect(await claudeCards()).toEqual([home("elsewhere", "claude-three")]);
+
+    // Existing session recorded on disabled account 2 keeps running on account 2 (soft disable).
+    const existing = await open({ provider: "claude", metadata: { claudeAccount: "2" } });
+    expect(existing?.env.CLAUDE_CONFIG_DIR).toBe(home(".claude2"));
+
+    // Primary still strips an inherited env var from a disabled added account.
+    const primary = await open({ provider: "claude", metadata: { claudeAccount: "1" }, env: { CLAUDE_CONFIG_DIR: home(".claude2") } });
+    expect(primary?.env).toEqual({});
+
+    // A stale draft recorded on disabled account 2 is rewritten to enabled default 3 at creation.
+    const staleDraft = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", {
+      request: { config: { provider: "claude" }, metadata: { claudeAccount: "2" } },
+    });
+    expect(staleDraft.metadata.claudeAccount).toBe("3");
+
+    // A handoff from a predecessor on disabled account 2 falls back to enabled default 3.
+    metadata.set("old", { claudeAccount: "2" });
+    const handoff = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", {
+      request: { config: { provider: "claude/claude-sonnet-5-5" }, metadata: { "paseo-continuity.predecessor": "old" } },
+    });
+    expect(handoff.metadata.claudeAccount).toBe("3");
+  });
+
+  it("refuses creating or opening unrecorded sessions when all accounts are disabled, while keeping recorded ones working", async () => {
+    const settings = accountSettings.schema.parse({
+      claude: {
+        primaryDisabled: true,
+        added: [{ id: "2", color: "blue", dir: "~/.claude2", disabled: true }],
+      },
+    });
+    const { hook, open } = start(settings);
+
+    await expect(hook("agent.create.before", { request: { config: { provider: "claude" }, metadata: {} } })).rejects.toThrow("disabled");
+    await expect(open({ provider: "claude" })).rejects.toThrow("disabled");
+    expect((await open({ provider: "claude", metadata: { claudeAccount: "2" } }))?.env.CLAUDE_CONFIG_DIR).toBe(home(".claude2"));
+    expect((await open({ provider: "claude", metadata: { claudeAccount: "1" } }))?.env).toEqual({});
+  });
+
+  it("excludes disabled added Codex accounts from usage cards and skips Antigravity usage for disabled signed-in accounts", async () => {
+    const base = configured();
+    const settings = accountSettings.schema.parse({
+      ...base,
+      codex: { ...base.codex, added: base.codex.added.map((a) => ({ ...a, disabled: true })) },
+      antigravity: { ...base.antigravity, added: base.antigravity.added.map((a) => ({ ...a, disabled: true })) },
+    });
+    signInCodex(home(".codex2"), "codex-two@example.com");
+    mkdirSync(home(".gemini2", "antigravity-cli", "log"), { recursive: true });
+    writeFileSync(home(".gemini2", "antigravity-cli", "log", "2026.log"), "authenticated successfully as two@example.com\n");
+    const { codexCards, info } = start(settings);
+
+    expect(await codexCards()).toEqual([]);
+    const { accounts } = await info("antigravity", true);
+    expect(accounts[1]).toMatchObject({ id: "2", email: "two@example.com" });
+    expect("usage" in (accounts[1] ?? {})).toBe(false);
+  });
+});
+
+describe("account directory cleanup", () => {
+  it("deletes a removed added account directory safely without harming account 1 and handles missing or re-added accounts", async () => {
+    const initial = configured();
+    const { change, cleanup } = start(initial);
+    await settle();
+    expect(linkTarget(home(".claude2", "settings.json"))).toBe(home(".claude", "settings.json"));
+
+    // Refuses cleanup while still configured or for an untracked account id.
+    await expect(cleanup("claude", "2")).rejects.toThrow("still configured");
+    await expect(cleanup("claude", "9")).rejects.toThrow("No recently removed");
+
+    // Remove account 2 from settings first, then run cleanup.
+    const withoutTwo = accountSettings.schema.parse({
+      ...initial,
+      claude: { ...initial.claude, added: initial.claude.added.filter((a) => a.id !== "2") },
+    });
+    await change(withoutTwo);
+    expect(await cleanup("claude", "2")).toEqual({ removed: true });
+    expect(() => lstatSync(home(".claude2"))).toThrow();
+    expect(readFileSync(home(".claude", "settings.json"), "utf8")).toBe("{}");
+
+    // Re-adding and removing with the directory already deleted on disk returns { removed: false }.
+    await change(initial);
+    await settle();
+    await change(withoutTwo);
+    rmSync(home(".claude2"), { recursive: true, force: true });
+    expect(await cleanup("claude", "2")).toEqual({ removed: false });
+
+    // Re-adding an account clears it from removedDirs so cleanup refuses again.
+    await change(initial);
+    await expect(cleanup("claude", "2")).rejects.toThrow("still configured");
+  });
+
+  it("checks paginated live sessions, falls back if background filter is unsupported, and allows closed or archived sessions", async () => {
+    const initial = configured();
+    const { change, cleanup, liveAgents, setListBehavior } = start(initial);
+    await settle();
+
+    // Live session on page 2 with background filter rejected by older host still blocks cleanup.
+    setListBehavior({ rejectBackgroundList: true, listPageSize: 1 });
+    liveAgents.push(
+      { id: "a-other", provider: "codex", status: "idle", archivedAt: null, metadata: { codexAccount: "2" } },
+      { id: "a-1", provider: "claude", status: "idle", archivedAt: null, metadata: { claudeAccount: "2" } },
+    );
+    await change(
+      accountSettings.schema.parse({
+        ...initial,
+        claude: { ...initial.claude, added: initial.claude.added.filter((a) => a.id !== "2") },
+      }),
+    );
+
+    await expect(cleanup("claude", "2")).rejects.toThrow("live");
+    expect(lstatSync(home(".claude2")).isDirectory()).toBe(true);
+
+    // Closed (unarchived) session and archived (non-closed) session do not block cleanup.
+    liveAgents[1] = { id: "a-1", provider: "claude", status: "closed", archivedAt: null, metadata: { claudeAccount: "2" } };
+    liveAgents.push({
+      id: "a-2",
+      provider: "claude",
+      status: "idle",
+      archivedAt: "2026-12-23T00:00:00Z",
+      metadata: { claudeAccount: "2" },
+    });
+    expect(await cleanup("claude", "2")).toEqual({ removed: true });
+    expect(() => lstatSync(home(".claude2"))).toThrow();
+  });
+
+  it("does not recreate a cleaned directory when a concurrent accounts.info runs alongside removal", async () => {
+    const initial = configured();
+    const { change, cleanup, info } = start(initial);
+    await settle();
+
+    const pendingInfo = info("claude");
+    await change(
+      accountSettings.schema.parse({
+        ...initial,
+        claude: { ...initial.claude, added: initial.claude.added.filter((a) => a.id !== "2") },
+      }),
+    );
+    expect(await cleanup("claude", "2")).toEqual({ removed: true });
+    await pendingInfo;
+    expect(() => lstatSync(home(".claude2"))).toThrow();
   });
 });

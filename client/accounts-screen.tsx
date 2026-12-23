@@ -11,17 +11,20 @@ import {
   accountsOf,
   DEFAULT_SETTINGS,
   defaultAccount,
-  hasChoice,
+  enabledAccountsOf,
   newAccount,
   PRIMARY_ACCOUNT,
   PROVIDER_LABEL,
   PROVIDERS,
   type Provider,
+  type ProviderSettingsInput,
+  setDefaultAccount,
   type UsageWindow,
 } from "../shared/accounts";
 import { type AccountDetails, useAccountDetails } from "./account-details";
-import { AddAccountDialog, EditAccountDialog, type ProviderSettings, type SaveProvider } from "./account-dialogs";
-import { Button, MONOSPACE, Notice, type Theme, tint } from "./ui";
+import { AddAccountDialog, EditAccountDialog, type SaveProvider } from "./account-dialogs";
+import { useProviderEnabled } from "./provider-enabled";
+import { Button, MONOSPACE, Notice, type Theme, ToggleSwitch, tint } from "./ui";
 import { resetLabel, toneColor } from "./usage-window";
 
 export const ACCOUNTS_SCREEN = "accounts";
@@ -66,8 +69,10 @@ interface AccountCardProps {
   /** The details are being loaded, so missing ones are still coming. */
   loading: boolean;
   isDefault: boolean;
-  /** The provider has more than one account, so a default means something. */
-  choice: boolean;
+  /** Show the Default badge on this card (when the provider has more than one account). */
+  showDefaultBadge: boolean;
+  /** Show the Make default button (when more than one enabled account exists and this one is enabled). */
+  canMakeDefault: boolean;
   /** A phone-sized layout: the actions go under the name instead of beside it. */
   compact: boolean;
   disabled: boolean;
@@ -75,21 +80,35 @@ interface AccountCardProps {
   edit(): void;
 }
 
-function AccountCard({ theme, account, details, loading, isDefault, choice, compact, disabled, makeDefault, edit }: AccountCardProps) {
+function AccountCard({
+  theme,
+  account,
+  details,
+  loading,
+  isDefault,
+  showDefaultBadge,
+  canMakeDefault,
+  compact,
+  disabled,
+  makeDefault,
+  edit,
+}: AccountCardProps) {
   const { colors } = theme;
   const toast = useToast();
   const color = accountColor(account);
   const blocked = details?.blocked ?? false;
   const login =
     details?.email ?? (blocked ? "Directory unavailable" : details ? "Not signed in" : loading ? "Checking login…" : "Login unknown");
-  const signIn = details && !details.email ? details.signIn : null;
-  const copy = (command: string) =>
+  const signInNotice = !account.disabled && account.dir !== null && details && !details.email ? details.signIn : null;
+  const launchCommand = details?.launch ?? null;
+  const signInCommand = details?.signIn ?? null;
+  const copy = (command: string, done: string) =>
     copyText(command).then(
-      () => toast.show("Sign-in command copied."),
+      () => toast.show(done),
       () => toast.error("Could not copy the command."),
     );
   const makeDefaultButton =
-    choice && !isDefault ? (
+    canMakeDefault && !isDefault ? (
       <Button theme={theme} label="Make default" variant="ghost" disabled={disabled || blocked} onPress={makeDefault} />
     ) : null;
 
@@ -102,6 +121,7 @@ function AccountCard({ theme, account, details, loading, isDefault, choice, comp
         borderWidth: 1,
         borderColor: colors.border,
         backgroundColor: colors.surface1,
+        opacity: account.disabled ? 0.72 : 1,
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
@@ -123,14 +143,18 @@ function AccountCard({ theme, account, details, loading, isDefault, choice, comp
               {accountName(account)}
             </Text>
             {account.label === null ? null : <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>account {account.id}</Text>}
-            {choice && isDefault ? (
+            {account.disabled ? (
+              <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: colors.surface2 }}>
+                <Text style={{ color: colors.foregroundMuted, fontSize: 11, fontWeight: "600" }}>Disabled</Text>
+              </View>
+            ) : showDefaultBadge && isDefault ? (
               <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 999, backgroundColor: tint(color, "26") }}>
                 <Text style={{ color: colors.foreground, fontSize: 11, fontWeight: "600" }}>Default</Text>
               </View>
             ) : null}
           </View>
           <Text style={{ color: colors.foregroundMuted, fontSize: 13 }} numberOfLines={1}>
-            {[login, details?.plan].filter(Boolean).join(" · ")}
+            {[login, account.disabled ? null : details?.plan].filter(Boolean).join(" · ")}
           </Text>
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -139,7 +163,7 @@ function AccountCard({ theme, account, details, loading, isDefault, choice, comp
         </View>
       </View>
 
-      {details && (details.windows.length > 0 || details.usageError) ? (
+      {!account.disabled && details && (details.windows.length > 0 || details.usageError) ? (
         <View style={{ gap: 10 }}>
           {details.windows.map((window) => (
             <UsageMeter key={window.label} theme={theme} window={window} color={color} />
@@ -148,21 +172,21 @@ function AccountCard({ theme, account, details, loading, isDefault, choice, comp
         </View>
       ) : null}
 
-      {signIn ? (
+      {signInNotice ? (
         <Notice theme={theme} color={colors.statusWarning} icon="LogIn">
           <Text style={{ color: colors.foreground, fontSize: 13 }}>
             Sign this account in: run the command in a terminal on the host, then refresh.
           </Text>
           <Text selectable style={{ color: colors.foreground, fontSize: 12, fontFamily: MONOSPACE }}>
-            {signIn}
+            {signInNotice}
           </Text>
           <View style={{ flexDirection: "row" }}>
-            <Button theme={theme} label="Copy command" icon="Copy" onPress={() => void copy(signIn)} />
+            <Button theme={theme} label="Copy command" icon="Copy" onPress={() => void copy(signInNotice, "Login command copied.")} />
           </View>
         </Notice>
       ) : null}
 
-      {details && details.issues.length > 0 ? (
+      {details && details.issues.length > 0 && (!account.disabled || blocked) ? (
         <Notice theme={theme} color={colors.statusWarning} icon="TriangleAlert">
           <Text style={{ color: colors.foreground, fontSize: 13 }}>
             {blocked
@@ -175,13 +199,48 @@ function AccountCard({ theme, account, details, loading, isDefault, choice, comp
         </Notice>
       ) : null}
 
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: compact && makeDefaultButton ? 30 : undefined }}>
-        <Icon name="Folder" size={12} color={colors.foregroundMuted} />
-        <Text selectable style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12, fontFamily: account.dir ? MONOSPACE : undefined }}>
-          {account.dir ?? "The harness's own login"}
-        </Text>
-        {/* On a phone the name column has no room beside it; the card's foot has. */}
-        {compact ? <View style={{ marginVertical: -6 }}>{makeDefaultButton}</View> : null}
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          flexWrap: "wrap",
+          gap: 6,
+          minHeight: compact && makeDefaultButton ? 30 : undefined,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 160 }}>
+          <Icon name="Folder" size={12} color={colors.foregroundMuted} />
+          <Text
+            selectable
+            style={{ flex: 1, color: colors.foregroundMuted, fontSize: 12, fontFamily: account.dir ? MONOSPACE : undefined }}
+          >
+            {account.dir ?? "The harness's own login"}
+          </Text>
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginVertical: -6 }}>
+          {launchCommand ? (
+            <Button
+              theme={theme}
+              label="Copy start"
+              icon="Terminal"
+              variant="ghost"
+              iconOnly={compact}
+              onPress={() => void copy(launchCommand, "Start command copied.")}
+            />
+          ) : null}
+          {signInCommand ? (
+            <Button
+              theme={theme}
+              label="Copy login"
+              icon="LogIn"
+              variant="ghost"
+              iconOnly={compact}
+              onPress={() => void copy(signInCommand, "Login command copied.")}
+            />
+          ) : null}
+          {/* On a phone the name column has no room beside it; the card's foot has. */}
+          {compact ? makeDefaultButton : null}
+        </View>
       </View>
     </View>
   );
@@ -191,6 +250,10 @@ interface ProviderGroupProps {
   theme: Theme;
   provider: Provider;
   settings: AccountSettings;
+  /** Paseo's own provider enabled state; null while loading the initial snapshot. */
+  providerEnabled: boolean | null;
+  togglingProvider: boolean;
+  setProviderEnabled(value: boolean): Promise<string | null>;
   /** False until the settings are loaded. */
   ready: boolean;
   saving: boolean;
@@ -198,19 +261,31 @@ interface ProviderGroupProps {
   compact: boolean;
 }
 
-function ProviderGroup({ theme, provider, settings, ready, saving, save, compact }: ProviderGroupProps) {
+/** Mounted only while Paseo has the provider enabled so disabled harnesses skip polling and mirroring. */
+function ProviderGroupBody({
+  theme,
+  provider,
+  settings,
+  togglingProvider,
+  setProviderEnabled,
+  toggleProvider,
+  ready,
+  saving,
+  save,
+  compact,
+}: Omit<ProviderGroupProps, "providerEnabled"> & { toggleProvider(next: boolean): void }) {
   const { colors } = theme;
   const toast = useToast();
   const accounts = accountsOf(settings, provider);
-  // The page asks on every visit, which also mirrors the added accounts again.
+  const enabledCount = enabledAccountsOf(settings, provider).length;
+  // The page asks on every visit, which also mirrors the enabled added accounts again.
   const { accounts: details, loading, error, refresh } = useAccountDetails(provider, accounts, { reloadOnMount: true });
   const [editing, setEditing] = useState<Account | null>(null);
   const [adding, setAdding] = useState(false);
-  const defaultId = defaultAccount(settings, provider).id;
-  const choice = hasChoice(settings, provider);
+  const defaultId = defaultAccount(settings, provider)?.id ?? null;
   const disabled = !ready || saving;
   const makeDefault = (id: string) =>
-    save({ defaultAccount: id }).then(
+    save(setDefaultAccount(settings, provider, id)).then(
       (message) => (message === null ? null : toast.error(message)),
       () => toast.error("Could not save the settings."),
     );
@@ -231,6 +306,13 @@ function ProviderGroup({ theme, provider, settings, ready, saving, save, compact
           onPress={refresh}
         />
         <Button theme={theme} label="Add account" icon="Plus" disabled={disabled} onPress={() => setAdding(true)} />
+        <ToggleSwitch
+          theme={theme}
+          label={`Enable ${PROVIDER_LABEL[provider]} in Paseo`}
+          value={true}
+          disabled={togglingProvider}
+          onValueChange={toggleProvider}
+        />
       </View>
       {accounts.map((account) => (
         <AccountCard
@@ -240,7 +322,8 @@ function ProviderGroup({ theme, provider, settings, ready, saving, save, compact
           details={details?.[account.id] ?? null}
           loading={loading}
           isDefault={account.id === defaultId}
-          choice={choice}
+          showDefaultBadge={accounts.length > 1}
+          canMakeDefault={enabledCount > 1 && !account.disabled}
           compact={compact}
           disabled={disabled}
           makeDefault={() => void makeDefault(account.id)}
@@ -259,8 +342,10 @@ function ProviderGroup({ theme, provider, settings, ready, saving, save, compact
           provider={provider}
           account={editing}
           settings={settings}
+          blocked={details?.[editing.id]?.blocked ?? false}
           saving={saving}
           save={save}
+          disableProvider={() => setProviderEnabled(false)}
           onClose={() => setEditing(null)}
         />
       ) : null}
@@ -283,17 +368,60 @@ function ProviderGroup({ theme, provider, settings, ready, saving, save, compact
   );
 }
 
+function ProviderGroup(props: ProviderGroupProps) {
+  const { theme, provider, providerEnabled, togglingProvider, setProviderEnabled } = props;
+  const { colors } = theme;
+  const toast = useToast();
+  const toggleProvider = (next: boolean) =>
+    void setProviderEnabled(next).then(
+      (message) => (message === null ? null : toast.error(`Could not update ${PROVIDER_LABEL[provider]}: ${message}`)),
+      () => toast.error(`Could not update ${PROVIDER_LABEL[provider]}.`),
+    );
+
+  if (providerEnabled === true) return <ProviderGroupBody {...props} toggleProvider={toggleProvider} />;
+
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 10,
+        paddingVertical: 10,
+        paddingHorizontal: 14,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: colors.border,
+        backgroundColor: colors.surface1,
+        opacity: providerEnabled === false ? 0.78 : 1,
+      }}
+    >
+      <ProviderIcon provider={provider} size={18} color={colors.foregroundMuted} />
+      <Text style={{ color: colors.foregroundMuted, fontSize: 16, fontWeight: "600" }}>{PROVIDER_LABEL[provider]}</Text>
+      <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{providerEnabled === null ? "Loading…" : "Disabled in Paseo"}</Text>
+      <View style={{ flex: 1 }} />
+      <ToggleSwitch
+        theme={theme}
+        label={`Enable ${PROVIDER_LABEL[provider]} in Paseo`}
+        value={false}
+        disabled={providerEnabled === null || togglingProvider}
+        onValueChange={toggleProvider}
+      />
+    </View>
+  );
+}
+
 /** Every provider's accounts as cards: login, usage, default, and what needs the user. */
 export function AccountsScreen({ theme, layout }: PluginScreenProps) {
   const settings = useSettings(accountSettings);
+  const providerState = useProviderEnabled();
   const { colors } = theme;
   if (settings.status === "loading") return <Loading />;
   const ready = settings.status === "ready";
   const values = ready ? settings.values : DEFAULT_SETTINGS;
 
-  const save = (provider: Provider) => async (patch: Partial<ProviderSettings>) => {
+  const save = (provider: Provider) => async (nextProvider: ProviderSettingsInput) => {
     if (!ready) return "The settings are not loaded.";
-    const next = accountSettings.schema.safeParse({ ...settings.values, [provider]: { ...settings.values[provider], ...patch } });
+    const next = accountSettings.schema.safeParse({ ...settings.values, [provider]: nextProvider });
     if (!next.success) return next.error.issues[0]?.message ?? "Invalid settings.";
     return (await settings.save(next.data, settings.revision)) ? null : "Could not save the settings.";
   };
@@ -336,6 +464,9 @@ export function AccountsScreen({ theme, layout }: PluginScreenProps) {
             theme={theme}
             provider={provider}
             settings={values}
+            providerEnabled={providerState.enabled ? providerState.enabled[provider] : null}
+            togglingProvider={Boolean(providerState.toggling[provider])}
+            setProviderEnabled={(value) => providerState.setEnabled(provider, value)}
             ready={ready}
             saving={settings.saving}
             save={save(provider)}

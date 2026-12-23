@@ -9,8 +9,16 @@ const home = (...path: string[]) => join(temp.dir, ...path);
 const linkTarget = (path: string) => (lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null);
 
 describe("the Claude mirror", () => {
-  it("shares local skills and plugins but keeps what Claude Code keys by account", async () => {
-    for (const dir of ["skills/review", "skills/synced", "skills/.trash", "plugins/cache", "plugins/synced", "plugins/store"]) {
+  it("shares local skills, agent memory and plugins but keeps what Claude Code keys by account", async () => {
+    for (const dir of [
+      "skills/review",
+      "skills/synced",
+      "skills/.trash",
+      "agent-memory/reviewer",
+      "plugins/cache",
+      "plugins/synced",
+      "plugins/store",
+    ]) {
       mkdirSync(home(".claude", dir), { recursive: true });
     }
     writeFileSync(home(".claude", ".credentials.json"), "secret");
@@ -18,10 +26,19 @@ describe("the Claude mirror", () => {
     expect(await claudeHarness(temp.dir).mirror(home(".claude2"))).toEqual([]);
 
     expect(linkTarget(home(".claude2", "skills", "review"))).toBe(home(".claude", "skills", "review"));
+    expect(linkTarget(home(".claude2", "agent-memory"))).toBe(home(".claude", "agent-memory"));
     expect(linkTarget(home(".claude2", "plugins", "cache"))).toBe(home(".claude", "plugins", "cache"));
     for (const own of ["skills/synced", "skills/.trash", "plugins/synced", "plugins/store", ".credentials.json"]) {
       expect(() => lstatSync(home(".claude2", own))).toThrow();
     }
+  });
+
+  it("formats portable sign-in and launch commands for primary and added accounts", () => {
+    const harness = claudeHarness(temp.dir);
+    expect(harness.signInCommand(null)).toBe("claude auth login");
+    expect(harness.signInCommand("/tmp/my claude")).toBe("env CLAUDE_CONFIG_DIR='/tmp/my claude' claude auth login");
+    expect(harness.launchCommand(null)).toBe("claude");
+    expect(harness.launchCommand("/tmp/my claude")).toBe("env CLAUDE_CONFIG_DIR='/tmp/my claude' claude");
   });
 
   it("shares the conversations even before the primary has any", async () => {

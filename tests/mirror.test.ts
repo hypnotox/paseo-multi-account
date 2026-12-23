@@ -1,7 +1,10 @@
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { removeAddedAccountDirectory } from "../server/account-directories.ts";
+import type { AccountHarness } from "../server/harness.ts";
 import { mirrorEntries } from "../server/mirror.ts";
+import { createMirrors } from "../server/mirror-runner.ts";
 import { tempDir } from "./helpers.ts";
 
 const temp = tempDir();
@@ -165,5 +168,130 @@ describe("mirrorEntries", () => {
     expect(issues).toHaveLength(1);
     expect(issues[0]).toContain(join(account, "plugins", "registry.json"));
     expect(isLinkTo(join(account, "settings.json"), join(primary, "settings.json"))).toBe(true);
+  });
+});
+
+describe("removeAddedAccountDirectory", () => {
+  it("deletes an added account directory and its symlinks without harming the primary's targets", async () => {
+    const primary = join(temp.dir, ".claude");
+    const added = join(temp.dir, ".claude2");
+    mkdirSync(join(primary, "projects"), { recursive: true });
+    writeFileSync(join(primary, "settings.json"), '{"keep":true}');
+    writeFileSync(join(primary, "projects", "session.jsonl"), "keep");
+    await mirrorEntries(primary, added, [{ path: "settings.json" }, { path: "projects" }]);
+    writeFileSync(join(added, ".claude.json"), '{"own":true}');
+
+    const removed = await removeAddedAccountDirectory({
+      home: temp.dir,
+      dir: added,
+      primaryDirs: [primary, join(temp.dir, ".gemini"), join(temp.dir, ".codex")],
+      protectedDirs: [],
+    });
+
+    expect(removed).toBe(true);
+    expect(() => lstatSync(added)).toThrow();
+    expect(readFileSync(join(primary, "settings.json"), "utf8")).toBe('{"keep":true}');
+    expect(readFileSync(join(primary, "projects", "session.jsonl"), "utf8")).toBe("keep");
+
+    // Deleting an already-missing directory succeeds idempotently with false.
+    expect(
+      await removeAddedAccountDirectory({
+        home: temp.dir,
+        dir: added,
+        primaryDirs: [primary],
+        protectedDirs: [],
+      }),
+    ).toBe(false);
+  });
+
+  it("refuses home, ancestors of home, regular files, cross-provider primaries, nested protected accounts and symlinked roots", async () => {
+    const fakeHome = join(temp.dir, "home");
+    const claudePrimary = join(fakeHome, ".claude");
+    const codexPrimary = join(fakeHome, ".codex");
+    const parentAccount = join(fakeHome, "accounts");
+    const childAccount = join(parentAccount, "claude3");
+    const linkRoot = join(fakeHome, "link-account");
+    const realTarget = join(fakeHome, "real-target");
+    const regularFile = join(fakeHome, "not-a-dir");
+    for (const dir of [claudePrimary, codexPrimary, childAccount, realTarget]) mkdirSync(dir, { recursive: true });
+    symlinkSync(realTarget, linkRoot);
+    writeFileSync(regularFile, "file");
+
+    const opts = {
+      home: fakeHome,
+      primaryDirs: [claudePrimary, join(fakeHome, ".gemini"), codexPrimary],
+      protectedDirs: [childAccount],
+    };
+
+    for (const dangerous of [temp.dir, fakeHome, regularFile, claudePrimary, codexPrimary, parentAccount, childAccount, linkRoot]) {
+      await expect(removeAddedAccountDirectory({ ...opts, dir: dangerous })).rejects.toThrow();
+    }
+    expect(lstatSync(codexPrimary).isDirectory()).toBe(true);
+    expect(lstatSync(childAccount).isDirectory()).toBe(true);
+    expect(lstatSync(realTarget).isDirectory()).toBe(true);
+    expect(lstatSync(regularFile).isFile()).toBe(true);
+  });
+});
+
+describe("createMirrors", () => {
+  const stubHarness = (mirror: AccountHarness["mirror"]): AccountHarness => ({
+    primaryDir: join(temp.dir, ".claude"),
+    launch: (env) => ({ env }),
+    mirror,
+    email: async () => null,
+    signInCommand: () => "claude auth login",
+    launchCommand: () => "claude",
+  });
+
+  it("drains in-flight mirrors before exclusive work and skips queued runs when shouldRun turns false", async () => {
+    let releaseFirst!: () => void;
+    const events: string[] = [];
+    const harness = stubHarness(async () => {
+      events.push("mirror-start");
+      if (events.length === 1) await new Promise<void>((resolve) => (releaseFirst = resolve));
+      events.push("mirror-end");
+      return [];
+    });
+    const mirrors = createMirrors({ claude: harness, antigravity: harness, codex: harness }, vi.fn());
+    const dir = join(temp.dir, ".claude2");
+
+    const first = mirrors.run("claude", dir);
+    let active = true;
+    const cleaned = mirrors.exclusive("claude", dir, async () => {
+      events.push("cleanup");
+      active = false;
+      return "done";
+    });
+    // Wait a microtask so `exclusive` holds the lock before releasing `first`, then queue a stale run.
+    releaseFirst();
+    await first;
+    const queued = mirrors.run("claude", dir, () => active);
+
+    expect(await cleaned).toBe("done");
+    expect(await queued).toEqual([]);
+    expect(events).toEqual(["mirror-start", "mirror-end", "cleanup"]);
+  });
+
+  it("suppresses stale warning writeback when pruned while a first mirror run is in flight", async () => {
+    let releaseFirst!: () => void;
+    let calls = 0;
+    const warn = vi.fn();
+    const harness = stubHarness(async () => {
+      calls += 1;
+      if (calls === 1) await new Promise<void>((resolve) => (releaseFirst = resolve));
+      return ["shared conflict"];
+    });
+    const mirrors = createMirrors({ claude: harness, antigravity: harness, codex: harness }, warn);
+    const dir = join(temp.dir, ".claude2");
+
+    const first = mirrors.run("claude", dir);
+    mirrors.prune(new Set());
+    releaseFirst();
+    await first;
+    expect(warn).not.toHaveBeenCalled();
+
+    // A later run still logs because the pruned first run did not populate `reported`.
+    await mirrors.run("claude", dir);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 });

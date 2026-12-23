@@ -48,7 +48,7 @@ function claudeSource() {
   const sources = new Map<string, UsageSourceRegistration>();
   const server = { registerUsageSource: (source: UsageSourceRegistration) => sources.set(source.id, source) };
   const clock = manualClock();
-  registerUsageSources(server as unknown as PluginServerContext, {
+  const handle = registerUsageSources(server as unknown as PluginServerContext, {
     home: temp.dir,
     addedDirs: async (provider) => (provider === "claude" ? [two(), three()] : []),
     antigravityLaunch: () => ({ command: "agy", args: [], env: {} }),
@@ -65,6 +65,7 @@ function claudeSource() {
   return {
     clock,
     listing,
+    prune: handle.prune,
     /** The directories of the cards a whole global-scope call lists. */
     async listed() {
       const pending = listing();
@@ -122,6 +123,16 @@ describe("the Claude usage source", () => {
 
     expect(await listed()).toEqual([two(), three()].sort());
   });
+
+  it("evicts pruned directories from the session hide tracker immediately", async () => {
+    const { listed, session, prune } = claudeSource();
+    await session({ CLAUDE_CONFIG_DIR: two() });
+    expect(await listed()).toEqual([three()]);
+
+    prune({ claude: new Set([three()]) });
+
+    expect(await listed()).toEqual([two(), three()].sort());
+  });
 });
 
 /** The Codex usage source with accounts 2 and 3 added, as Paseo's usage service calls it. */
@@ -129,7 +140,7 @@ function codexSource() {
   const sources = new Map<string, UsageSourceRegistration>();
   const server = { registerUsageSource: (source: UsageSourceRegistration) => sources.set(source.id, source) };
   const clock = manualClock();
-  registerUsageSources(server as unknown as PluginServerContext, {
+  const handle = registerUsageSources(server as unknown as PluginServerContext, {
     home: temp.dir,
     addedDirs: async (provider) => (provider === "codex" ? [codexTwo(), codexThree()] : []),
     antigravityLaunch: () => ({ command: "agy", args: [], env: {} }),
@@ -145,6 +156,7 @@ function codexSource() {
   return {
     clock,
     listing,
+    prune: handle.prune,
     async listed() {
       const pending = listing();
       clock.advance(SETTLE_MS);
@@ -196,6 +208,16 @@ describe("the Codex usage source", () => {
     await session({});
     await session({ CODEX_HOME: join(temp.dir, ".codex") });
     await session({ CODEX_HOME: join(temp.dir, "not-an-account") });
+
+    expect(await listed()).toEqual([codexTwo(), codexThree()].sort());
+  });
+
+  it("evicts pruned Codex directories from the session hide tracker immediately", async () => {
+    const { listed, session, prune } = codexSource();
+    await session({ CODEX_HOME: codexTwo() });
+    expect(await listed()).toEqual([codexThree()]);
+
+    prune({ codex: new Set([codexThree()]) });
 
     expect(await listed()).toEqual([codexTwo(), codexThree()].sort());
   });

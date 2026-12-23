@@ -65,6 +65,12 @@ export function labelProblem(text: string): string | null {
   return parsed.success ? null : (parsed.error.issues[0]?.message ?? "Invalid label.");
 }
 
+/** False parses to undefined so `withoutUndefined` omits it from stored settings. */
+const disabledFlag = z
+  .boolean()
+  .transform((disabled) => (disabled ? true : undefined))
+  .optional();
+
 /** Drops the keys without a value: Paseo keeps parsed settings only as plain JSON, which has no `undefined`. */
 function withoutUndefined<Values extends object>(values: Values): Values {
   // Only an optional key parses to undefined, so the object without it is still a `Values`.
@@ -81,16 +87,18 @@ const addedAccount = z
       .string()
       .trim()
       .regex(/^(~\/|\/)./, "Use an absolute path or one that starts with ~/"),
+    disabled: disabledFlag,
   })
   .transform(withoutUndefined);
 export type AddedAccount = z.infer<typeof addedAccount>;
 
 const providerSettings = z
   .object({
-    /** New sessions start on it; the primary account when the id is no longer configured. */
+    /** New sessions start on it; falls back to the first enabled account when missing or disabled. */
     defaultAccount: accountId.default(PRIMARY_ACCOUNT),
     primaryLabel: accountLabel,
     primaryColor: z.enum(COLOR_NAMES).default("orange"),
+    primaryDisabled: disabledFlag,
     added: z
       .array(addedAccount)
       .default([])
@@ -99,6 +107,8 @@ const providerSettings = z
   })
   .transform(withoutUndefined)
   .prefault({});
+
+export type ProviderSettingsInput = NonNullable<z.input<typeof providerSettings>>;
 
 export const accountSettings = defineSettings({
   id: "accounts",
@@ -119,36 +129,149 @@ export interface Account {
   readonly color: ColorName;
   /** The account's own directory as configured; null for the primary account. */
   readonly dir: string | null;
+  readonly disabled: boolean;
 }
 
 function primaryOf(settings: AccountSettings, provider: Provider): Account {
-  const { primaryLabel, primaryColor } = settings[provider];
-  return { id: PRIMARY_ACCOUNT, label: primaryLabel ?? null, color: primaryColor, dir: null };
+  const { primaryLabel, primaryColor, primaryDisabled } = settings[provider];
+  return { id: PRIMARY_ACCOUNT, label: primaryLabel ?? null, color: primaryColor, dir: null, disabled: primaryDisabled === true };
 }
 
 /** The provider's accounts, the primary first. */
 export function accountsOf(settings: AccountSettings, provider: Provider): Account[] {
-  const added = settings[provider].added.map(({ id, label, color, dir }) => ({ id, label: label ?? null, color, dir }));
+  const added = settings[provider].added.map(({ id, label, color, dir, disabled }) => ({
+    id,
+    label: label ?? null,
+    color,
+    dir,
+    disabled: disabled === true,
+  }));
   return [primaryOf(settings, provider), ...added];
 }
 
-/** The account new sessions of the provider start on. */
-export function defaultAccount(settings: AccountSettings, provider: Provider): Account {
+/** The provider's enabled accounts, the primary first when enabled. */
+export function enabledAccountsOf(settings: AccountSettings, provider: Provider): Account[] {
+  return accountsOf(settings, provider).filter((account) => !account.disabled);
+}
+
+/** The enabled account new sessions of the provider start on, or null when none are enabled. */
+export function defaultAccount(settings: AccountSettings, provider: Provider): Account | null {
+  const enabled = enabledAccountsOf(settings, provider);
   const { defaultAccount: id } = settings[provider];
-  return accountsOf(settings, provider).find((account) => account.id === id) ?? primaryOf(settings, provider);
+  return enabled.find((account) => account.id === id) ?? enabled[0] ?? null;
 }
 
 /**
- * The account a session runs on: the one recorded in its metadata while that is still configured,
- * otherwise the provider's default.
+ * The account an existing session runs on: the one recorded in its metadata while that is still
+ * configured (even when soft-disabled), otherwise the provider's enabled default, or null when
+ * none are enabled.
  */
-export function resolveAccount(settings: AccountSettings, provider: Provider, recorded: unknown): Account {
+export function resolveAccount(settings: AccountSettings, provider: Provider, recorded: unknown): Account | null {
   return accountsOf(settings, provider).find((account) => account.id === recorded) ?? defaultAccount(settings, provider);
 }
 
-/** A provider with only its primary account has nothing to pick. */
-export function hasChoice(settings: AccountSettings, provider: Provider): boolean {
-  return settings[provider].added.length > 0;
+/**
+ * The account a new session or draft starts on: the recorded account only while it is still
+ * enabled, otherwise the provider's enabled default, or null when none are enabled.
+ */
+export function resolveDraftAccount(settings: AccountSettings, provider: Provider, recorded: unknown): Account | null {
+  return enabledAccountsOf(settings, provider).find((account) => account.id === recorded) ?? defaultAccount(settings, provider);
+}
+
+/**
+ * Show the draft composer chip when the user has a choice of enabled accounts, or when the single
+ * enabled account is an added account rather than the primary.
+ */
+export function showDraftChip(settings: AccountSettings, provider: Provider): boolean {
+  const enabled = enabledAccountsOf(settings, provider);
+  return enabled.length > 1 || (enabled.length === 1 && enabled[0]?.id !== PRIMARY_ACCOUNT);
+}
+
+/**
+ * Show the running-session pill when the draft chip would show, or when the session runs on a
+ * disabled or non-primary account so the user sees its login and can move it.
+ */
+export function showSessionPill(settings: AccountSettings, provider: Provider, account: Account): boolean {
+  return showDraftChip(settings, provider) || account.disabled || account.id !== PRIMARY_ACCOUNT;
+}
+
+/** True when `id` is the only enabled account of the provider. */
+export function isLastEnabledAccount(settings: AccountSettings, provider: Provider, id: string): boolean {
+  const enabled = enabledAccountsOf(settings, provider);
+  return enabled.length === 1 && enabled[0]?.id === id;
+}
+
+/** True when removing added account `id` would leave no enabled account, so account 1 re-enables. */
+export function willReenablePrimaryOnRemove(settings: AccountSettings, provider: Provider, id: string): boolean {
+  return id !== PRIMARY_ACCOUNT && isLastEnabledAccount(settings, provider, id);
+}
+
+function enabledIdsOf(input: ProviderSettingsInput): string[] {
+  const ids: string[] = [];
+  if (!input.primaryDisabled) ids.push(PRIMARY_ACCOUNT);
+  for (const account of input.added ?? []) {
+    if (!account.disabled) ids.push(account.id);
+  }
+  return ids;
+}
+
+function withReconciledDefault(input: ProviderSettingsInput, preferred: string): ProviderSettingsInput {
+  const enabled = enabledIdsOf(input);
+  const nextDefault = enabled.includes(preferred) ? preferred : (enabled[0] ?? PRIMARY_ACCOUNT);
+  return { ...input, defaultAccount: nextDefault };
+}
+
+/** Appends a new added account to the provider's settings and preserves a valid enabled default. */
+export function addAccount(settings: AccountSettings, provider: Provider, account: AddedAccount): ProviderSettingsInput {
+  const current = settings[provider];
+  const next: ProviderSettingsInput = { ...current, added: [...current.added, account] };
+  return withReconciledDefault(next, current.defaultAccount);
+}
+
+/**
+ * Updates an account's label, colour and disabled state, permanently reassigning `defaultAccount`
+ * to the first remaining enabled account when disabling the current default.
+ */
+export function updateAccount(
+  settings: AccountSettings,
+  provider: Provider,
+  id: string,
+  changes: { label: string; color: ColorName; disabled: boolean },
+): ProviderSettingsInput {
+  const current = settings[provider];
+  const next: ProviderSettingsInput =
+    id === PRIMARY_ACCOUNT
+      ? { ...current, primaryLabel: changes.label, primaryColor: changes.color, primaryDisabled: changes.disabled }
+      : {
+          ...current,
+          added: current.added.map((entry) =>
+            entry.id === id ? { ...entry, label: changes.label, color: changes.color, disabled: changes.disabled } : entry,
+          ),
+        };
+  return withReconciledDefault(next, current.defaultAccount);
+}
+
+/**
+ * Removes an added account from the provider's settings. If it was the only enabled account,
+ * account 1 is re-enabled so the provider never lands in a zero-enabled state.
+ */
+export function removeAccount(settings: AccountSettings, provider: Provider, id: string): ProviderSettingsInput {
+  const current = settings[provider];
+  const added = current.added.filter((entry) => entry.id !== id);
+  const reenablePrimary = willReenablePrimaryOnRemove(settings, provider, id);
+  const next: ProviderSettingsInput = {
+    ...current,
+    added,
+    ...(reenablePrimary ? { primaryDisabled: false } : {}),
+  };
+  return withReconciledDefault(next, current.defaultAccount);
+}
+
+/** Sets the provider's default account when `id` names an enabled account. */
+export function setDefaultAccount(settings: AccountSettings, provider: Provider, id: string): ProviderSettingsInput {
+  const current = settings[provider];
+  const enabled = enabledAccountsOf(settings, provider).some((account) => account.id === id);
+  return withReconciledDefault(current, enabled ? id : current.defaultAccount);
 }
 
 /**
@@ -202,12 +325,13 @@ export type AccountUsage = z.infer<typeof accountUsage>;
 /**
  * What the host knows about each configured account of a provider.
  * - `email`: the signed-in login; null when signed out or unknown.
- * - `usage`: only for a signed-in Antigravity account, whose Paseo usage report is refreshed by hand. For Claude and
- *   Codex the client reads Paseo's report, which names each login "<Provider> (<email>)".
- * - `signIn`: the shell command that signs an added account in. Null for the primary or a blocked account.
+ * - `usage`: only for a signed-in enabled Antigravity account, whose Paseo usage report is refreshed by hand. For
+ *   Claude and Codex the client reads Paseo's report, which names each login "<Provider> (<email>)".
+ * - `signIn`: the shell command that signs the account in (primary or added). Null for a blocked account.
+ * - `launch`: the shell command that launches the harness on the account (primary or added). Null for a blocked account.
  * - `blocked`: true when the account's directory conflicts with another account's and cannot be used.
  * - `issues`: directory conflicts or entries the added account cannot share with the primary. Asking mirrors
- *   an available directory again, as opening a session on the account does.
+ *   an available enabled directory again, as opening a session on the account does.
  */
 export const accountInfoRpc = defineRpc({
   name: "accounts.info",
@@ -223,10 +347,27 @@ export const accountInfoRpc = defineRpc({
         email: z.string().nullable(),
         usage: accountUsage.optional(),
         signIn: z.string().nullable(),
+        launch: z.string().nullable(),
         blocked: z.boolean().default(false),
         issues: z.array(z.string()),
       }),
     ),
+  }),
+});
+
+/**
+ * Safely deletes a removed added account's directory on the host after it has been removed from
+ * settings. The server resolves the directory from its own record of removed accounts and refuses
+ * if the account is still configured, in use by a live session, or overlaps another directory.
+ */
+export const cleanupAccountRpc = defineRpc({
+  name: "accounts.cleanup",
+  input: z.object({
+    provider: z.enum(PROVIDERS),
+    accountId: accountId.refine((id) => id !== PRIMARY_ACCOUNT, "The primary account's directory cannot be removed"),
+  }),
+  output: z.object({
+    removed: z.boolean(),
   }),
 });
 

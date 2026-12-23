@@ -1,11 +1,12 @@
 import { homedir } from "node:os";
-import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { accountDirectories } from "./server/account-directories.ts";
+import { resolve } from "node:path";
+import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import { accountDirectories, removeAddedAccountDirectory } from "./server/account-directories.ts";
 import { antigravityHarness } from "./server/antigravity.ts";
 import { claudeHarness } from "./server/claude.ts";
 import { codexHarness } from "./server/codex.ts";
 import { type AccountHarness, expandHome } from "./server/harness.ts";
-import { createMirrors } from "./server/mirror-runner.ts";
+import { createMirrors, mirrorKey } from "./server/mirror-runner.ts";
 import { registerUsageSources } from "./server/usage-sources.ts";
 import {
   ACCOUNT_KEY,
@@ -14,18 +15,53 @@ import {
   accountSettings,
   accountSettingsFeed,
   accountsOf,
+  cleanupAccountRpc,
   DEFAULT_SETTINGS,
+  defaultAccount,
   isAccountProvider,
+  PROVIDER_LABEL,
   PROVIDERS,
   type Provider,
   recordedAccount,
   resolveAccount,
+  resolveDraftAccount,
 } from "./shared/accounts.ts";
 
 // paseo-continuity's public metadata key on a handoff successor: the predecessor's agent id.
 const PREDECESSOR_KEY = "paseo-continuity.predecessor";
+const MAX_REMOVED_DIRS = 64;
 
 const warn = (message: string, cause?: unknown) => console.warn(`[multi-account] ${message}`, ...(cause === undefined ? [] : [cause]));
+const accountKey = (provider: Provider, id: string) => `${provider}:${id}`;
+
+async function hasLiveAgentOnAccount(paseo: PluginHandlerContext["paseo"], provider: Provider, accountId: string): Promise<boolean> {
+  let includeBackground = true;
+  let cursor: string | undefined;
+  for (;;) {
+    let page: Awaited<ReturnType<PluginHandlerContext["paseo"]["agents"]["list"]>>;
+    try {
+      const pageArg = cursor ? { limit: 200, cursor } : { limit: 200 };
+      page = await paseo.agents.list(includeBackground ? { page: pageArg, filter: { includeBackground: true } } : { page: pageArg });
+    } catch (err) {
+      if (!includeBackground) throw err;
+      includeBackground = false;
+      cursor = undefined;
+      continue;
+    }
+    for (const { agent } of page.entries) {
+      if (
+        !agent.archivedAt &&
+        agent.status !== "closed" &&
+        agent.provider === provider &&
+        recordedAccount(agent.metadata, provider) === accountId
+      ) {
+        return true;
+      }
+    }
+    if (!page.pageInfo.hasMore || !page.pageInfo.nextCursor) return false;
+    cursor = page.pageInfo.nextCursor;
+  }
+}
 
 export default function contribute(server: PluginServerContext) {
   const home = homedir();
@@ -33,37 +69,124 @@ export default function contribute(server: PluginServerContext) {
   const harnesses: Record<Provider, AccountHarness> = { claude: claudeHarness(home), antigravity, codex: codexHarness(home) };
   const mirrors = createMirrors(harnesses, warn);
 
+  /** Currently configured added account directories by `${provider}:${id}`. */
+  const knownDirs = new Map<string, string>();
+  /** Recently removed added account directories so `accounts.cleanup` never accepts client-supplied paths. */
+  const removedDirs = new Map<string, string>();
+
+  const recordConfigured = (values: AccountSettings) => {
+    const current = new Map<string, string>();
+    for (const provider of PROVIDERS) {
+      for (const added of values[provider].added) {
+        current.set(accountKey(provider, added.id), added.dir);
+      }
+    }
+    for (const [key, dir] of knownDirs) {
+      if (!current.has(key)) {
+        removedDirs.delete(key);
+        removedDirs.set(key, dir);
+        if (removedDirs.size > MAX_REMOVED_DIRS) {
+          const oldest = removedDirs.keys().next().value;
+          if (oldest !== undefined) removedDirs.delete(oldest);
+        }
+        knownDirs.delete(key);
+      }
+    }
+    for (const [key, dir] of current) {
+      knownDirs.set(key, dir);
+      removedDirs.delete(key);
+    }
+  };
+
+  /** Monotonic count of `settings.subscribe` pushes so a stale `settings.read()` cannot overwrite newer state. */
+  let subscribeSeq = 0;
+
   const settings = server.registerSettings(accountSettings);
   const readSettings = async (): Promise<AccountSettings> => {
+    const seqBefore = subscribeSeq;
     const state = await settings.read();
-    return state.status === "ready" ? state.values : DEFAULT_SETTINGS;
+    if (subscribeSeq !== seqBefore && latest !== null) return latest;
+    if (state.status !== "ready") return DEFAULT_SETTINGS;
+    recordConfigured(state.values);
+    return state.values;
   };
   const directoriesOf = (values: AccountSettings, provider: Provider) =>
     accountDirectories(home, harnesses[provider].primaryDir, values[provider].added);
+  const isMirrorEligible = async (provider: Provider, dir: string, allowDisabled: boolean): Promise<boolean> => {
+    const values = await readSettings();
+    const disabled = new Set(values[provider].added.filter((account) => account.disabled).map((account) => account.id));
+    const directories = await directoriesOf(values, provider);
+    const target = resolve(dir);
+    for (const [id, entry] of directories) {
+      if (resolve(entry.dir) === target && !entry.issue && (allowDisabled || !disabled.has(id))) return true;
+    }
+    return false;
+  };
+
+  const usageSources = registerUsageSources(server, {
+    home,
+    addedDirs: async (provider) => {
+      const values = await readSettings();
+      const disabled = new Set(values[provider].added.filter((account) => account.disabled).map((account) => account.id));
+      const directories = await directoriesOf(values, provider);
+      return [...directories.entries()].filter(([id, { issue }]) => !issue && !disabled.has(id)).map(([, { dir }]) => dir);
+    },
+    antigravityLaunch: antigravity.directLaunch,
+    antigravityEmail: antigravity.email,
+  });
+
+  const pruneCaches = (values: AccountSettings) => {
+    const mirrorKeep = new Set<string>();
+    const antigravityKeep = new Set<string>();
+    if (!values.antigravity.primaryDisabled) antigravityKeep.add("");
+    const claudeKeep = new Set<string>();
+    const codexKeep = new Set<string>();
+
+    for (const provider of PROVIDERS) {
+      for (const added of values[provider].added) {
+        if (added.disabled) continue;
+        const dir = resolve(expandHome(added.dir, home));
+        mirrorKeep.add(mirrorKey(provider, dir));
+        if (provider === "antigravity") antigravityKeep.add(dir);
+        else if (provider === "claude") claudeKeep.add(dir);
+        else codexKeep.add(dir);
+      }
+    }
+    mirrors.prune(mirrorKeep);
+    antigravity.pruneUsage(antigravityKeep);
+    usageSources.prune({ claude: claudeKeep, codex: codexKeep });
+  };
 
   /** The settings of the latest change, so a new subscriber cannot get an older state after it. */
   let latest: AccountSettings | null = null;
 
-  // Mirror a new account before its first sign-in. Directory conflicts are reported by accounts.info.
+  // Mirror enabled accounts before their first sign-in. Directory conflicts are reported by accounts.info.
   const mirrorAll = async (values: AccountSettings) => {
     await Promise.all(
       PROVIDERS.map(async (provider) => {
+        const disabled = new Set(values[provider].added.filter((account) => account.disabled).map((account) => account.id));
         const directories = await directoriesOf(values, provider);
         if (latest !== null && latest !== values) return;
-        for (const { dir, issue } of directories.values()) {
-          if (!issue) void mirrors.run(provider, dir);
+        for (const [id, { dir, issue }] of directories) {
+          if (!issue && !disabled.has(id)) void mirrors.run(provider, dir, () => isMirrorEligible(provider, dir, false));
         }
       }),
     );
   };
   void readSettings()
-    .then(mirrorAll)
+    .then((values) => {
+      if (latest === null) latest = values;
+      return mirrorAll(latest);
+    })
     .catch((err: unknown) => warn("could not mirror accounts at start", err));
 
   const feeds = new Set<(values: AccountSettings) => void>();
   const removeSettings = settings.subscribe((state) => {
     if (state.status !== "ready") return;
+    subscribeSeq += 1;
     latest = state.values;
+    recordConfigured(state.values);
+    pruneCaches(state.values);
     void mirrorAll(state.values).catch((err: unknown) => warn("could not mirror accounts after a settings change", err));
     for (const push of feeds) push(state.values);
   });
@@ -76,16 +199,6 @@ export default function contribute(server: PluginServerContext) {
     else void readSettings().then((values) => send(latest ?? values));
   });
 
-  registerUsageSources(server, {
-    home,
-    addedDirs: async (provider) => {
-      const directories = await directoriesOf(await readSettings(), provider);
-      return [...directories.values()].filter(({ issue }) => !issue).map(({ dir }) => dir);
-    },
-    antigravityLaunch: antigravity.directLaunch,
-    antigravityEmail: antigravity.email,
-  });
-
   // Every open of a session (create, resume, reload) picks its login here. Paseo lets this hook
   // change env and wrap, but not metadata.
   const removeOpen = server.addHook("agent.open.before", async ({ request }) => {
@@ -94,6 +207,7 @@ export default function contribute(server: PluginServerContext) {
     const values = await readSettings();
     const recorded = recordedAccount(request.metadata, provider);
     const account = resolveAccount(values, provider, recorded);
+    if (!account) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
     if (recorded !== null && recorded !== account.id) {
       warn(`agent ${request.agentId} is recorded on ${provider} account ${recorded}, which is not configured; using account ${account.id}`);
     }
@@ -101,8 +215,8 @@ export default function contribute(server: PluginServerContext) {
     const directory = directories.get(account.id);
     if (directory?.issue) throw new Error(directory.issue);
     const dir = directory?.dir ?? null;
-    if (dir && request.purpose === "interactive") await mirrors.run(provider, dir);
-    // Include old launch spellings when clearing an inherited account directory on the primary.
+    if (dir && request.purpose === "interactive") await mirrors.run(provider, dir, () => isMirrorEligible(provider, dir, true));
+    // Include old launch spellings (and disabled added accounts) when clearing an inherited directory on the primary.
     const addedDirs = [
       ...values[provider].added.map((added) => expandHome(added.dir, home)),
       ...[...directories.values()].map(({ dir }) => dir),
@@ -114,9 +228,18 @@ export default function contribute(server: PluginServerContext) {
   const removeCreate = server.addHook("agent.create.before", async ({ request }, { paseo }) => {
     // Paseo accepts "provider/model" as the provider; paseo-continuity creates successors that way.
     const provider = request.config.provider.split("/")[0];
+    if (!isAccountProvider(provider)) return;
     const metadata = request.metadata ?? {};
-    if (!isAccountProvider(provider) || recordedAccount(metadata, provider) !== null) return;
+    const values = await readSettings();
+    const recorded = recordedAccount(metadata, provider);
+    if (recorded !== null) {
+      const account = resolveDraftAccount(values, provider, recorded);
+      if (!account) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
+      if (account.id === recorded) return;
+      return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: account.id } };
+    }
 
+    if (defaultAccount(values, provider) === null) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
     let inherited: string | null = null;
     const predecessor = metadata[PREDECESSOR_KEY];
     if (typeof predecessor === "string") {
@@ -127,8 +250,9 @@ export default function contribute(server: PluginServerContext) {
         warn(`reading handoff predecessor ${predecessor} failed; using the default account`, err);
       }
     }
-    const account = resolveAccount(await readSettings(), provider, inherited).id;
-    return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: account } };
+    const account = resolveDraftAccount(values, provider, inherited);
+    if (!account) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
+    return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: account.id } };
   });
 
   server.handle(accountInfoRpc, async ({ provider, withUsage }) => {
@@ -137,20 +261,58 @@ export default function contribute(server: PluginServerContext) {
     const directories = await directoriesOf(values, provider);
     const accounts = accountsOf(values, provider).map(async (account) => {
       const directory = directories.get(account.id);
-      if (directory?.issue) return { id: account.id, email: null, signIn: null, blocked: true, issues: [directory.issue] };
+      if (directory?.issue) {
+        return { id: account.id, email: null, signIn: null, launch: null, blocked: true, issues: [directory.issue] };
+      }
       const dir = directory?.dir ?? null;
+      const mirrorPromise =
+        dir && !account.disabled ? mirrors.run(provider, dir, () => isMirrorEligible(provider, dir, false)) : Promise.resolve([]);
       const email = await harness.email(dir);
+      const usagePromise =
+        !account.disabled && withUsage && email && harness.usage ? harness.usage(dir, email) : Promise.resolve(undefined);
+      const [issues, usage] = await Promise.all([mirrorPromise, usagePromise]);
       return {
         id: account.id,
         email,
-        // A signed-out login has no usage to show; asking would only cache its error past the sign-in.
-        ...(withUsage && email && harness.usage ? { usage: await harness.usage(dir) } : {}),
-        signIn: dir ? harness.signInCommand(dir) : null,
+        // A signed-out or disabled login has no usage to fetch; asking would also cache errors past sign-in.
+        ...(usage !== undefined ? { usage } : {}),
+        signIn: harness.signInCommand(dir),
+        launch: harness.launchCommand(dir),
         blocked: false,
-        issues: dir ? await mirrors.run(provider, dir) : [],
+        issues,
       };
     });
     return { accounts: await Promise.all(accounts) };
+  });
+
+  server.handle(cleanupAccountRpc, async ({ provider, accountId }, { paseo }) => {
+    const values = await readSettings();
+    if (values[provider].added.some((added) => added.id === accountId)) {
+      throw new Error(`Account ${accountId} is still configured; remove it from settings before deleting its directory.`);
+    }
+    const key = accountKey(provider, accountId);
+    const dir = removedDirs.get(key);
+    if (!dir) {
+      throw new Error(`No recently removed directory is known for ${PROVIDER_LABEL[provider]} account ${accountId}.`);
+    }
+    const resolvedDir = resolve(expandHome(dir, home));
+    return await mirrors.exclusive(provider, resolvedDir, async () => {
+      const current = await readSettings();
+      if (current[provider].added.some((added) => added.id === accountId)) {
+        throw new Error(`Account ${accountId} was added again; refusing to delete its directory.`);
+      }
+      if (await hasLiveAgentOnAccount(paseo, provider, accountId)) {
+        throw new Error(
+          `Cannot delete ${dir}: a live ${PROVIDER_LABEL[provider]} session is still using account ${accountId}. Close or move it first.`,
+        );
+      }
+      const primaryDirs = PROVIDERS.map((p) => harnesses[p].primaryDir);
+      const protectedDirs = PROVIDERS.flatMap((p) => current[p].added.map((added) => added.dir));
+      const removed = await removeAddedAccountDirectory({ home, dir, primaryDirs, protectedDirs });
+      removedDirs.delete(key);
+      pruneCaches(current);
+      return { removed };
+    });
   });
 
   return () => {

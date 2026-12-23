@@ -125,3 +125,88 @@ export function TextField({ theme, label, value, onChangeText, placeholder, hint
     </View>
   );
 }
+
+interface ToggleSwitchProps {
+  theme: Theme;
+  label: string;
+  value: boolean;
+  disabled?: boolean;
+  onValueChange(value: boolean): void;
+}
+
+/** A compact themed switch usable in headers and modal rows across web and native. */
+export function ToggleSwitch({ theme, label, value, disabled = false, onValueChange }: ToggleSwitchProps) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value, disabled }}
+      disabled={disabled}
+      onPress={() => onValueChange(!value)}
+      style={{
+        width: 38,
+        height: 22,
+        borderRadius: 11,
+        padding: 2,
+        justifyContent: "center",
+        alignItems: value ? "flex-end" : "flex-start",
+        backgroundColor: value ? colors.accent : colors.border,
+        opacity: disabled ? 0.5 : 1,
+      }}
+    >
+      <View
+        style={{
+          width: 18,
+          height: 18,
+          borderRadius: 9,
+          backgroundColor: "#FFFFFF",
+        }}
+      />
+    </Pressable>
+  );
+}
+
+interface CheckboxProps {
+  theme: Theme;
+  label: string;
+  hint?: string;
+  value: boolean;
+  disabled?: boolean;
+  onValueChange(value: boolean): void;
+}
+
+/** A labelled checkbox for opt-in destructive actions inside dialogs. */
+export function Checkbox({ theme, label, hint, value, disabled = false, onValueChange }: CheckboxProps) {
+  const { colors } = theme;
+  return (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: value, disabled }}
+      disabled={disabled}
+      onPress={() => onValueChange(!value)}
+      style={{ flexDirection: "row", alignItems: "flex-start", gap: 10, opacity: disabled ? 0.5 : 1 }}
+    >
+      <View
+        style={{
+          width: 18,
+          height: 18,
+          marginTop: 1,
+          borderRadius: 4,
+          borderWidth: 1,
+          borderColor: value ? colors.accent : colors.border,
+          backgroundColor: value ? colors.accent : colors.surface0,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        {value ? <Icon name="Check" size={12} color={colors.accentForeground} /> : null}
+      </View>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: colors.foreground, fontSize: 13, fontWeight: "500" }}>{label}</Text>
+        {hint ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>{hint}</Text> : null}
+      </View>
+    </Pressable>
+  );
+}

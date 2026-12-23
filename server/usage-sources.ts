@@ -68,6 +68,11 @@ function createSessionHideTracker(clock: UsageClock, settleMs: number, hideWindo
     record(dir: string) {
       askedAt.set(resolve(dir), clock.now());
     },
+    prune(keepDirs: ReadonlySet<string> | undefined) {
+      if (!keepDirs) return;
+      const resolvedKeep = new Set([...keepDirs].map((dir) => resolve(dir)));
+      for (const dir of askedAt.keys()) if (!resolvedKeep.has(dir)) askedAt.delete(dir);
+    },
     async visible(dirs: () => Promise<string[]>): Promise<string[]> {
       await clock.wait(settleMs);
       const now = clock.now();
@@ -75,6 +80,11 @@ function createSessionHideTracker(clock: UsageClock, settleMs: number, hideWindo
       return (await dirs()).filter((dir) => !askedAt.has(resolve(dir)));
     },
   };
+}
+
+export interface UsageSourcesHandle {
+  /** Evicts session-hide tracker entries for removed or disabled directories. */
+  prune(keepDirs: Partial<Record<Provider, ReadonlySet<string>>>): void;
 }
 
 /** Copies `process.env` without undefined values for `UsageScope` session environments. */
@@ -90,7 +100,7 @@ function definedEnv(source: NodeJS.ProcessEnv): Record<string, string> {
  * an added account is chosen per session by this plugin's open hook, so no provider configuration
  * points at it.
  */
-export function registerUsageSources(server: PluginServerContext, options: UsageSourceOptions): void {
+export function registerUsageSources(server: PluginServerContext, options: UsageSourceOptions): UsageSourcesHandle {
   const clock = options.clock ?? systemClock;
   const settleMs = options.settleMs ?? HIDE_TIMING.settleMs;
   const hideWindowMs = options.hideWindowMs ?? HIDE_TIMING.hideWindowMs;
@@ -169,4 +179,11 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
       return found.flat();
     },
   });
+
+  return {
+    prune(keepDirs) {
+      claudeHidden.prune(keepDirs.claude);
+      codexHidden.prune(keepDirs.codex);
+    },
+  };
 }

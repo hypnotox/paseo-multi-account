@@ -31,10 +31,12 @@ export interface AccountHarness {
   mirror(dir: string): Promise<string[]>;
   /** The email the account is signed in with; null when signed out or unknown. */
   email(dir: string | null): Promise<string | null>;
-  /** The shell command, for fish and POSIX shells, that signs an added account in. */
-  signInCommand(dir: string): string;
+  /** The shell command, for fish and POSIX shells, that signs the account in (primary or added). */
+  signInCommand(dir: string | null): string;
+  /** The shell command, for fish and POSIX shells, that starts the harness on the account. */
+  launchCommand(dir: string | null): string;
   /** For a harness whose Paseo usage report is refreshed by hand: the account's usage, fetched now or cached. */
-  usage?(dir: string | null): Promise<AccountUsage>;
+  usage?(dir: string | null, email?: string | null): Promise<AccountUsage>;
 }
 
 /** The absolute path of a configured account directory, which is absolute or starts with `~/`. */

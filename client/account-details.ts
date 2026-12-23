@@ -10,8 +10,10 @@ export interface AccountDetails {
   windows: UsageWindow[];
   /** Why usage is missing, such as a signed-out account. */
   usageError: string | null;
-  /** The shell command that signs an added account in. Null for the primary or a blocked account. */
+  /** The shell command that signs the account in. Null for a blocked account. */
   signIn: string | null;
+  /** The shell command that starts the harness on the account. Null for a blocked account. */
+  launch: string | null;
   /** True when the account's directory conflicts with another account's and cannot be used. */
   blocked: boolean;
   /** Directory conflicts or entries the account cannot share with the primary. */
@@ -36,6 +38,8 @@ const PASEO_USAGE: Partial<Record<Provider, { sources: ReadonlySet<string>; labe
 };
 /** `configured` names the accounts the details were loaded for, so a changed list loads again. */
 const detailsCache = new Map<Provider, { at: number; configured: string; accounts: Accounts }>();
+/** Latest `configured` signature seen per provider so a slow older fetch never overwrites a newer cache entry. */
+const latestConfigured = new Map<Provider, string>();
 /** By provider, configured accounts and step, so a request for an older list is not reused for a newer one. */
 const pendingDetails = new Map<string, Promise<Accounts>>();
 
@@ -46,21 +50,32 @@ const pendingDetails = new Map<string, Promise<Accounts>>();
  * "<Provider> (<email>)", from Paseo's own source or this plugin's source for added accounts.
  * Without it, or when the report or an account's entry is missing, an account keeps its previous usage.
  */
-async function fetchDetails(provider: Provider, withUsage: boolean, info: InfoRpc, paseo: Paseo): Promise<Accounts> {
+async function fetchDetails(
+  provider: Provider,
+  disabledIds: ReadonlySet<string>,
+  withUsage: boolean,
+  info: InfoRpc,
+  paseo: Paseo,
+): Promise<Accounts> {
   const previous = detailsCache.get(provider)?.accounts;
   const { accounts } = await info({ provider, withUsage });
-  // Usage is a nice-to-have: show the accounts even when the report fails.
+  // Usage is a nice-to-have: show the accounts even when the report fails. Skip entirely when every account is disabled.
   const paseoUsage = PASEO_USAGE[provider];
-  const usage = withUsage && paseoUsage ? await paseo.providers.listUsage().catch(() => null) : null;
+  const anyEnabled = accounts.some(({ id }) => !disabledIds.has(id));
+  const usage = withUsage && anyEnabled && paseoUsage ? await paseo.providers.listUsage().catch(() => null) : null;
   const result: Record<string, AccountDetails> = {};
-  for (const { id, email, usage: own, signIn, blocked, issues } of accounts) {
+  for (const { id, email, usage: own, signIn, launch, blocked, issues } of accounts) {
+    if (disabledIds.has(id)) {
+      result[id] = { email, plan: null, windows: [], usageError: null, signIn, launch, blocked, issues };
+      continue;
+    }
     const kept = previous?.[id]?.email === email ? previous[id] : null;
     const report =
       email && paseoUsage
         ? usage?.providers.find((p) => paseoUsage.sources.has(p.providerId) && p.displayName === `${paseoUsage.label} (${email})`)
         : undefined;
     if (own) {
-      result[id] = { email, plan: null, windows: own.windows, usageError: own.error, signIn, blocked, issues };
+      result[id] = { email, plan: null, windows: own.windows, usageError: own.error, signIn, launch, blocked, issues };
     } else if (report) {
       const windows = (report.windows ?? []).map((w) => ({
         label: w.label,
@@ -68,10 +83,10 @@ async function fetchDetails(provider: Provider, withUsage: boolean, info: InfoRp
         resetsAt: w.resetsAt ?? null,
         tone: w.tone ?? "default",
       }));
-      result[id] = { email, plan: report.planLabel ?? null, windows, usageError: null, signIn, blocked, issues };
+      result[id] = { email, plan: report.planLabel ?? null, windows, usageError: null, signIn, launch, blocked, issues };
     } else {
       const usageError = withUsage ? null : (kept?.usageError ?? null);
-      result[id] = { email, plan: kept?.plan ?? null, windows: kept?.windows ?? [], usageError, signIn, blocked, issues };
+      result[id] = { email, plan: kept?.plan ?? null, windows: kept?.windows ?? [], usageError, signIn, launch, blocked, issues };
     }
   }
   return result;
@@ -81,13 +96,22 @@ async function fetchDetails(provider: Provider, withUsage: boolean, info: InfoRp
  * One request per provider, account list and step at a time. Only a result with usage is cached:
  * the logins alone are a preview of it.
  */
-function loadDetails(provider: Provider, configured: string, withUsage: boolean, info: InfoRpc, paseo: Paseo): Promise<Accounts> {
+function loadDetails(
+  provider: Provider,
+  configured: string,
+  disabledIds: ReadonlySet<string>,
+  withUsage: boolean,
+  info: InfoRpc,
+  paseo: Paseo,
+): Promise<Accounts> {
   const key = `${provider}\n${configured}\n${withUsage}`;
   let pending = pendingDetails.get(key);
   if (!pending) {
-    pending = fetchDetails(provider, withUsage, info, paseo)
+    pending = fetchDetails(provider, disabledIds, withUsage, info, paseo)
       .then((accounts) => {
-        if (withUsage) detailsCache.set(provider, { at: Date.now(), configured, accounts });
+        if (withUsage && latestConfigured.get(provider) === configured) {
+          detailsCache.set(provider, { at: Date.now(), configured, accounts });
+        }
         return accounts;
       })
       .finally(() => pendingDetails.delete(key));
@@ -126,9 +150,15 @@ export function useAccountDetails(
   const [error, setError] = useState<string | null>(null);
   /** How often a load was asked for; any ask skips the cache's freshness check. */
   const [refreshes, setRefreshes] = useState(reloadOnMount ? 1 : 0);
-  const configured = accounts.map((account) => `${account.id}=${account.dir ?? ""}`).join("\n");
+  const configured = accounts.map((account) => `${account.id}=${account.dir ?? ""}:${account.disabled ? 0 : 1}`).join("\n");
+  const disabledKey = accounts
+    .filter((account) => account.disabled)
+    .map((account) => account.id)
+    .join(",");
   useEffect(() => {
     let live = true;
+    latestConfigured.set(provider, configured);
+    const disabledIds = new Set(disabledKey ? disabledKey.split(",") : []);
     const cached = detailsCache.get(provider);
     setDetails(cached?.accounts ?? null);
     const fresh = refreshes === 0 && cached?.configured === configured && Date.now() - cached.at < DETAILS_TTL_MS;
@@ -137,14 +167,14 @@ export function useAccountDetails(
     if (fresh) return;
     setError(null);
     let withUsage = false;
-    loadDetails(provider, configured, false, info, paseo).then(
+    loadDetails(provider, configured, disabledIds, false, info, paseo).then(
       (accounts) => {
         // The usage may have arrived first; the logins alone would hide it again.
         if (live && !withUsage) setDetails(accounts);
       },
       () => {},
     );
-    loadDetails(provider, configured, true, info, paseo)
+    loadDetails(provider, configured, disabledIds, true, info, paseo)
       .then(
         (accounts) => {
           withUsage = true;
@@ -160,6 +190,6 @@ export function useAccountDetails(
     return () => {
       live = false;
     };
-  }, [configured, info, paseo, provider, refreshes]);
+  }, [configured, disabledKey, info, paseo, provider, refreshes]);
   return { accounts: details, loading, error, refresh: () => setRefreshes((count) => count + 1) };
 }

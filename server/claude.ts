@@ -13,7 +13,7 @@ const entries = (names: readonly string[], options: Omit<MirrorEntry, "path"> = 
  */
 const SHARED: readonly MirrorEntry[] = [
   // Configuration.
-  ...entries(["CLAUDE.md", "settings.json", "keybindings.json", "hooks", "agents", "commands", "output-styles", "rules"]),
+  ...entries(["CLAUDE.md", "settings.json", "keybindings.json", "hooks", "agents", "agent-memory", "commands", "output-styles", "rules"]),
   // Plugins. `plugins/` itself stays a real directory, and so does `plugins/synced/`, which is keyed
   // by account. Claude Code rewrites the registry files by rename, which turns a link into a copy.
   ...entries(["cache", "marketplaces", "data"], {}, "plugins"),
@@ -71,6 +71,8 @@ export function claudeHarness(home: string): AccountHarness {
       }
     },
 
-    signInCommand: (dir) => `env CLAUDE_CONFIG_DIR=${shellWord(dir)} claude auth login`,
+    signInCommand: (dir) => (dir ? `env CLAUDE_CONFIG_DIR=${shellWord(dir)} claude auth login` : "claude auth login"),
+
+    launchCommand: (dir) => (dir ? `env CLAUDE_CONFIG_DIR=${shellWord(dir)} claude` : "claude"),
   };
 }

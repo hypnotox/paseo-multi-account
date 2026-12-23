@@ -1,4 +1,5 @@
-import { Icon, Modal } from "@getpaseo/plugin/client/ui";
+import { useRpc } from "@getpaseo/plugin/client";
+import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
@@ -6,27 +7,33 @@ import {
   type AccountSettings,
   type AddedAccount,
   accountName,
+  addAccount,
   COLOR_NAMES,
   COLORS,
   type ColorName,
+  cleanupAccountRpc,
+  isLastEnabledAccount,
   LABEL_MAX_LENGTH,
   labelProblem,
   newAccount,
   PRIMARY_ACCOUNT,
   PROVIDER_LABEL,
   type Provider,
+  type ProviderSettingsInput,
+  removeAccount,
+  updateAccount,
+  willReenablePrimaryOnRemove,
 } from "../shared/accounts";
-import { Button, TextField, type Theme } from "./ui";
+import { Button, Checkbox, TextField, type Theme, ToggleSwitch } from "./ui";
 
-export type ProviderSettings = AccountSettings[Provider];
-
-/** Saves the provider's settings with the patch applied; resolves to why it could not, or null. */
-export type SaveProvider = (patch: Partial<ProviderSettings>) => Promise<string | null>;
+/** Saves the provider's next settings object; resolves to why it could not, or null. */
+export type SaveProvider = (next: ProviderSettingsInput) => Promise<string | null>;
 
 /** The name an account shows without a label, "Account 2": its number, which session metadata records. */
 const numberName = (id: string) => accountName({ id, label: null });
 
 const labelHint = (id: string) => `Shown instead of "${numberName(id)}". Up to ${LABEL_MAX_LENGTH} characters.`;
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 function ColorPicker({ theme, value, onChange }: { theme: Theme; value: ColorName; onChange(color: ColorName): void }) {
   return (
@@ -100,9 +107,9 @@ export function AddAccountDialog({ theme, provider, settings, saving, save, onCl
   const add = () => {
     const trimmed = label.trim();
     const account: AddedAccount = { ...proposal, ...(trimmed ? { label: trimmed } : {}), dir: dir.trim() };
-    save({ added: [...settings[provider].added, account] }).then(
+    save(addAccount(settings, provider, account)).then(
       (message) => (message === null ? onClose(account) : setError(message)),
-      (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      (err: unknown) => setError(errorText(err)),
     );
   };
   return (
@@ -154,40 +161,94 @@ interface EditAccountDialogProps {
   provider: Provider;
   account: Account;
   settings: AccountSettings;
+  /** True when the account's directory conflicts with another account's; directory cleanup is unavailable. */
+  blocked: boolean;
   saving: boolean;
   save: SaveProvider;
+  /** Turns the provider off in Paseo's own settings; resolves to an error message or null. */
+  disableProvider(): Promise<string | null>;
   onClose(): void;
 }
 
-/** An account's label and colour, and the removal of an added account. */
-export function EditAccountDialog({ theme, provider, account, settings, saving, save, onClose }: EditAccountDialogProps) {
+/** An account's label, colour and enabled state, and the removal (with optional cleanup) of an added account. */
+export function EditAccountDialog({
+  theme,
+  provider,
+  account,
+  settings,
+  blocked,
+  saving,
+  save,
+  disableProvider,
+  onClose,
+}: EditAccountDialogProps) {
+  const cleanup = useRpc(cleanupAccountRpc);
+  const toast = useToast();
   const [label, setLabel] = useState(account.label ?? "");
   const [color, setColor] = useState(account.color);
+  const [enabled, setEnabled] = useState(!account.disabled);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [deleteDirectory, setDeleteDirectory] = useState(false);
+  const [busy, setBusy] = useState(false);
   const problem = labelProblem(label);
-  const { added, defaultAccount } = settings[provider];
+  const pending = saving || busy;
+  const lastEnabled = isLastEnabledAccount(settings, provider, account.id);
+  const effectiveEnabled = lastEnabled ? true : enabled;
+  const reenablePrimary = willReenablePrimaryOnRemove(settings, provider, account.id);
+  const providerLabel = PROVIDER_LABEL[provider];
 
-  const run = (patch: Partial<ProviderSettings>) =>
-    save(patch).then(
+  const saveChanges = () => {
+    setError(null);
+    save(updateAccount(settings, provider, account.id, { label, color, disabled: !effectiveEnabled })).then(
       (message) => (message === null ? onClose() : setError(message)),
-      (err: unknown) => setError(err instanceof Error ? err.message : String(err)),
+      (err: unknown) => setError(errorText(err)),
     );
-  // The primary's label and colour are settings of the provider; an added account's are in its entry.
-  const saveChanges = () =>
-    run(
-      account.dir === null
-        ? { primaryLabel: label, primaryColor: color }
-        : { added: added.map((entry) => (entry.id === account.id ? { ...entry, label, color } : entry)) },
-    );
-  const remove = () =>
-    run({
-      added: added.filter((entry) => entry.id !== account.id),
-      ...(defaultAccount === account.id ? { defaultAccount: PRIMARY_ACCOUNT } : {}),
-    });
+  };
+
+  const turnOffProvider = () => {
+    setBusy(true);
+    setError(null);
+    disableProvider()
+      .then(
+        (message) => {
+          if (message === null) {
+            toast.show(`${providerLabel} disabled in Paseo.`);
+            onClose();
+          } else {
+            setError(message);
+          }
+        },
+        (err: unknown) => setError(errorText(err)),
+      )
+      .finally(() => setBusy(false));
+  };
+
+  const remove = () => {
+    setBusy(true);
+    setError(null);
+    (async () => {
+      const saveError = await save(removeAccount(settings, provider, account.id));
+      if (saveError !== null) {
+        setError(saveError);
+        return;
+      }
+      if (deleteDirectory && !blocked && account.dir !== null) {
+        try {
+          const { removed } = await cleanup({ provider, accountId: account.id });
+          toast.show(removed ? `${accountName(account)} removed and ${account.dir} deleted.` : `${accountName(account)} removed.`);
+        } catch (err) {
+          toast.error(`${accountName(account)} removed, but ${account.dir} was kept: ${errorText(err)}`);
+        }
+      }
+      onClose();
+    })()
+      .catch((err: unknown) => setError(errorText(err)))
+      .finally(() => setBusy(false));
+  };
 
   return (
-    <Modal title={`${PROVIDER_LABEL[provider]} account ${account.id}`} open onOpenChange={(open) => (open || saving ? null : onClose())}>
+    <Modal title={`${providerLabel} account ${account.id}`} open onOpenChange={(open) => (open || pending ? null : onClose())}>
       <Modal.Content>
         <TextField
           theme={theme}
@@ -197,29 +258,85 @@ export function EditAccountDialog({ theme, provider, account, settings, saving, 
           placeholder={numberName(account.id)}
           hint={labelHint(account.id)}
           error={problem}
+          disabled={pending}
         />
         <ColorPicker theme={theme} value={color} onChange={setColor} />
+        <View style={{ gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "500" }}>Enabled</Text>
+              <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
+                {lastEnabled
+                  ? `At least one account stays enabled while ${providerLabel} is on.`
+                  : effectiveEnabled
+                    ? "Available for new sessions, switching and usage."
+                    : "Hidden from new sessions and usage. Existing sessions on this account keep running."}
+              </Text>
+            </View>
+            <ToggleSwitch
+              theme={theme}
+              label={`Enable ${accountName(account)}`}
+              value={effectiveEnabled}
+              disabled={pending || lastEnabled}
+              onValueChange={setEnabled}
+            />
+          </View>
+          {lastEnabled ? (
+            <View style={{ flexDirection: "row" }}>
+              <Button
+                theme={theme}
+                label={`Turn off ${providerLabel} in Paseo`}
+                icon="Power"
+                variant="secondary"
+                disabled={pending}
+                onPress={turnOffProvider}
+              />
+            </View>
+          ) : null}
+        </View>
         <ErrorText theme={theme} error={error} />
         {confirmRemove ? (
-          <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
-            Remove account {account.id}? Its directory {account.dir} stays on disk with its login. Sessions on it continue on the default
-            account.
-          </Text>
+          <View style={{ gap: 10 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
+              Remove account {account.id}? Sessions recorded on it stay in Paseo and continue on the default account.
+              {reenablePrimary ? ` Account ${PRIMARY_ACCOUNT} will be re-enabled as the default.` : ""}
+              {blocked ? ` Its directory ${account.dir} conflicts with another account and will stay on disk.` : ""}
+            </Text>
+            {blocked ? null : (
+              <Checkbox
+                theme={theme}
+                label={`Also delete ${account.dir} on disk`}
+                hint={`Deletes its login, caches and symlinks. Account ${PRIMARY_ACCOUNT}'s shared configuration and conversations stay untouched.`}
+                value={deleteDirectory}
+                disabled={pending}
+                onValueChange={setDeleteDirectory}
+              />
+            )}
+          </View>
         ) : null}
         <DialogActions>
           {account.dir === null ? null : confirmRemove ? (
             <>
-              <Button theme={theme} label="Keep" variant="ghost" disabled={saving} onPress={() => setConfirmRemove(false)} />
-              <Button theme={theme} label="Remove" icon="Trash2" variant="danger" disabled={saving} onPress={remove} />
+              <Button
+                theme={theme}
+                label="Keep"
+                variant="ghost"
+                disabled={pending}
+                onPress={() => {
+                  setConfirmRemove(false);
+                  setDeleteDirectory(false);
+                }}
+              />
+              <Button theme={theme} label="Remove" icon="Trash2" variant="danger" disabled={pending} onPress={remove} />
             </>
           ) : (
-            <Button theme={theme} label="Remove…" icon="Trash2" variant="ghost" onPress={() => setConfirmRemove(true)} />
+            <Button theme={theme} label="Remove…" icon="Trash2" variant="ghost" disabled={pending} onPress={() => setConfirmRemove(true)} />
           )}
           {confirmRemove ? null : (
             <>
               <View style={{ flex: 1 }} />
-              <Button theme={theme} label="Cancel" variant="ghost" disabled={saving} onPress={onClose} />
-              <Button theme={theme} label="Save" variant="primary" disabled={saving || problem !== null} onPress={saveChanges} />
+              <Button theme={theme} label="Cancel" variant="ghost" disabled={pending} onPress={onClose} />
+              <Button theme={theme} label="Save" variant="primary" disabled={pending || problem !== null} onPress={saveChanges} />
             </>
           )}
         </DialogActions>
