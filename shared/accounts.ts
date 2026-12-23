@@ -310,23 +310,9 @@ export function newAccount(settings: AccountSettings, provider: Provider): Added
   return { id: String(number), color, dir: `${DEFAULT_DIR_PREFIX[provider]}${number}` };
 }
 
-const tone = z.enum(["default", "warning", "danger", "ok"]);
-const usageWindow = z.object({
-  label: z.string(),
-  usedPct: z.number().nullable(),
-  resetsAt: z.string().nullable(),
-  tone,
-});
-export type UsageWindow = z.infer<typeof usageWindow>;
-
-const accountUsage = z.object({ windows: z.array(usageWindow), error: z.string().nullable() });
-export type AccountUsage = z.infer<typeof accountUsage>;
-
 /**
  * What the host knows about each configured account of a provider.
  * - `email`: the signed-in login; null when signed out or unknown.
- * - `usage`: only for a signed-in enabled Antigravity account, whose Paseo usage report is refreshed by hand. For
- *   Claude and Codex the client reads Paseo's report, which names each login "<Provider> (<email>)".
  * - `signIn`: the shell command that signs the account in (primary or added). Null for a blocked account.
  * - `launch`: the shell command that launches the harness on the account (primary or added). Null for a blocked account.
  * - `blocked`: true when the account's directory conflicts with another account's and cannot be used.
@@ -337,15 +323,12 @@ export const accountInfoRpc = defineRpc({
   name: "accounts.info",
   input: z.object({
     provider: z.enum(PROVIDERS),
-    /** False leaves `usage` out, for callers that do not show it: fetching it is slow. */
-    withUsage: z.boolean(),
   }),
   output: z.object({
     accounts: z.array(
       z.object({
         id: z.string(),
         email: z.string().nullable(),
-        usage: accountUsage.optional(),
         signIn: z.string().nullable(),
         launch: z.string().nullable(),
         blocked: z.boolean().default(false),
@@ -396,6 +379,9 @@ export function recordedAccount(metadata: Readonly<Record<string, unknown>> | un
 
 /** The id of the plugin's usage source for added Claude accounts; Paseo's own is "claude". */
 export const CLAUDE_USAGE_SOURCE = "multi-account-claude";
+
+/** The id of the plugin's usage source for added Antigravity accounts; Paseo's own is "antigravity". */
+export const ANTIGRAVITY_USAGE_SOURCE = "multi-account-antigravity";
 
 /** The id of the plugin's usage source for added Codex accounts; Paseo's own is "codex". */
 export const CODEX_USAGE_SOURCE = "multi-account-codex";

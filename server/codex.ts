@@ -1,7 +1,7 @@
 import { lstat, readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { codexWrap } from "./codex-launch.ts";
-import { type AccountHarness, shellWord } from "./harness.ts";
+import { type AccountHarness, hashKey, shellWord } from "./harness.ts";
 import { type MirrorEntry, mirrorEntries } from "./mirror.ts";
 
 const entries = (names: readonly string[], options: Omit<MirrorEntry, "path"> = {}, parent = ""): MirrorEntry[] =>
@@ -65,6 +65,15 @@ function claimEmail(claims: Record<string, unknown> | null): string | null {
   return typeof direct === "string" && direct.length > 0 ? direct : null;
 }
 
+function claimAccountId(claims: Record<string, unknown> | null): string | null {
+  if (!claims) return null;
+  const auth = claims["https://api.openai.com/auth"];
+  const nested = auth && typeof auth === "object" ? (auth as Record<string, unknown>).chatgpt_account_id : null;
+  if (typeof nested === "string" && nested.length > 0) return nested;
+  const direct = claims.chatgpt_account_id;
+  return typeof direct === "string" && direct.length > 0 ? direct : null;
+}
+
 /**
  * OpenAI Codex CLI: an account is a `CODEX_HOME` directory. The primary is `~/.codex`; added
  * accounts share the primary's configuration, rollouts and SQLite state home (`CODEX_SQLITE_HOME`)
@@ -111,6 +120,22 @@ export function codexHarness(home: string): AccountHarness {
       } catch {
         return null;
       }
+    },
+
+    async usageKeys(dir) {
+      const explicit = new Set<string>();
+      const authPath = join(resolve(dir ?? primaryDir), "auth.json");
+      try {
+        const auth: unknown = JSON.parse(await readFile(authPath, "utf8"));
+        const tokens = (auth as { tokens?: { account_id?: unknown; access_token?: unknown; id_token?: unknown } } | null)?.tokens;
+        if (typeof tokens?.account_id === "string" && tokens.account_id) explicit.add(tokens.account_id);
+        const accessId = claimAccountId(jwtClaims(tokens?.access_token));
+        if (accessId) explicit.add(accessId);
+        const idTokenId = claimAccountId(jwtClaims(tokens?.id_token));
+        if (idTokenId) explicit.add(idTokenId);
+      } catch {}
+      const fallback = [hashKey(JSON.stringify({ store: "codex", path: authPath }))];
+      return { explicit: [...explicit], fallback };
     },
 
     signInCommand: (dir) => (dir ? `env CODEX_HOME=${shellWord(dir)} codex login` : "codex login"),

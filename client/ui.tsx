@@ -1,14 +1,42 @@
 import type { PluginHostProps } from "@getpaseo/plugin/client";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 
 export type Theme = PluginHostProps["theme"];
+export type Colors = Theme["colors"];
 
 export const MONOSPACE = Platform.select({ ios: "Menlo", default: "monospace" });
 
 /** Hex colour with an alpha byte, for tints of an account colour (always hex, unlike theme colours). */
 export const tint = (hex: string, alpha: string) => `${hex}${alpha}`;
+
+/** Usage tone colour for percentages (`>= 90` danger, `>= 70` warning, muted when stale or missing). */
+export function usageToneColor(colors: Colors, stale: boolean, percent: number | null, fallback: string = colors.foreground): string {
+  if (stale || percent === null) return colors.foregroundMuted;
+  if (percent >= 90) return colors.statusDanger;
+  if (percent >= 70) return colors.statusWarning;
+  return fallback;
+}
+
+/** Tracks desktop pointer hover state cleanly across Pressables. */
+export function useHighlight() {
+  const [active, setActive] = useState(false);
+  return {
+    active,
+    events: { onHoverIn: () => setActive(true), onHoverOut: () => setActive(false) },
+  };
+}
+
+/** Current epoch time refreshed on an interval for relative sync ages and local reset times. */
+export function useNow(intervalMs = 15_000): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
 

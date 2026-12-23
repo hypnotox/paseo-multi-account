@@ -1,13 +1,8 @@
-import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import type { ProviderLaunch } from "@getpaseo/plugin/server/provider";
-import type { AccountUsage, UsageWindow } from "../shared/accounts.ts";
-import { type AccountHarness, type Env, shellWord } from "./harness.ts";
+import { type AccountHarness, type Env, hashKey, shellWord } from "./harness.ts";
 import { type MirrorEntry, mirrorEntries } from "./mirror.ts";
-
-const run = promisify(execFile);
 
 /**
  * The OS keyring has one agy slot, which holds the primary account. With an SSH variable set, agy
@@ -47,52 +42,8 @@ function accountEnv(env: Env, dir: string | null): Env {
   return next;
 }
 
-interface AgyUsage {
-  status: string;
-  error?: string;
-  response?: string;
-  command?: {
-    data?: {
-      groups?: {
-        name: string;
-        buckets: { window: string; remaining_fraction?: number | null; reset_time?: string | null; disabled?: boolean }[];
-      }[];
-    };
-  };
-}
-
-function toneOf(used: number): UsageWindow["tone"] {
-  return used >= 90 ? "danger" : used >= 70 ? "warning" : "default";
-}
-
-/** The usage windows in the output of `agy -p /usage --output-format json`. */
-export function parseAgyUsage(stdout: string): AccountUsage {
-  const data = JSON.parse(stdout) as AgyUsage;
-  if (data.status !== "SUCCESS") return { windows: [], error: data.error || data.response || data.status };
-  const windows = (data.command?.data?.groups ?? []).flatMap((group) => {
-    const groupLabel = group.name.replace(/\s*models$/i, "").trim();
-    return group.buckets.flatMap((bucket): UsageWindow[] => {
-      if (bucket.disabled || bucket.remaining_fraction == null) return [];
-      const used = Math.round((1 - bucket.remaining_fraction) * 100);
-      const period = bucket.window.toLowerCase() === "weekly" ? "Weekly" : bucket.window;
-      // agy reports the Unix epoch as the reset time of a window nobody has used yet.
-      const resetsAt = bucket.reset_time && Date.parse(bucket.reset_time) > 0 ? bucket.reset_time : null;
-      return [{ label: `${groupLabel} · ${period}`, usedPct: used, resetsAt, tone: toneOf(used) }];
-    });
-  });
-  return { windows, error: null };
-}
-
-// Opening the account list asks for usage. Each agy run is slow, can fail, and refreshes the quota
-// on Google's side, so a result is kept for a few minutes, a failure for a shorter time.
-const USAGE_TTL_MS = 5 * 60_000;
-const USAGE_ERROR_TTL_MS = 2 * 60_000;
-
 /** Antigravity's CLI plus the launch Paseo's own usage source needs to report an added account. */
 export interface AntigravityHarness extends AccountHarness {
-  usage(dir: string | null, email?: string | null): Promise<AccountUsage>;
-  /** Evicts cached usage for every directory not in `keepDirs` (`""` stands for the primary). */
-  pruneUsage(keepDirs: ReadonlySet<string>): void;
   /** The launch of a session on an added account, without the shell wrap an open hook needs. */
   directLaunch(dir: string): ProviderLaunch;
 }
@@ -104,21 +55,6 @@ export interface AntigravityHarness extends AccountHarness {
  */
 export function antigravityHarness(home: string): AntigravityHarness {
   const primaryDir = join(home, ".gemini");
-  const usageCache = new Map<string, { at: number; ttl: number; email: string | null; value: Promise<AccountUsage> }>();
-  const lastGoodUsage = new Map<string, { at: number; email: string | null; windows: UsageWindow[] }>();
-  const cacheKey = (dir: string | null) => (dir ? resolve(dir) : "");
-
-  /** Runs `agy -p /usage` for the account. */
-  async function fetchUsage(dir: string | null): Promise<AccountUsage> {
-    const args = [...dirArgs(dir), "-p", "/usage", "--output-format", "json"];
-    try {
-      const { stdout } = await run("agy", args, { env: accountEnv(process.env as Env, dir), timeout: 20_000, maxBuffer: 1 << 20 });
-      return parseAgyUsage(stdout);
-    } catch (err) {
-      const stdout = (err as { stdout?: string }).stdout ?? "";
-      return { windows: [], error: /sign in/i.test(stdout) ? "Not signed in" : "agy usage failed" };
-    }
-  }
 
   const launchCommand = (dir: string | null) =>
     dir ? `env SSH_CONNECTION=${shellWord(SSH_MARKER)} agy --gemini_dir=${shellWord(dir)}` : "agy";
@@ -157,48 +93,21 @@ export function antigravityHarness(home: string): AntigravityHarness {
       return null;
     },
 
+    async usageKeys(dir) {
+      if (dir) return { explicit: [hashKey(resolve(join(dir, "antigravity-cli")))], fallback: [] };
+      const defaultPath = resolve(join(primaryDir, "antigravity-cli"));
+      const envHome = process.env.ANTIGRAVITY_HOME?.trim();
+      const keys = new Set<string>();
+      if (envHome) keys.add(hashKey(resolve(envHome)));
+      keys.add(hashKey(defaultPath));
+      return { explicit: [...keys], fallback: [] };
+    },
+
     signInCommand: (dir) => {
       const base = launchCommand(dir);
       return `${base} logout && ${base} login`;
     },
 
     launchCommand,
-
-    /** A failed refresh still shows the last good windows for the same login, with the error and their time. */
-    usage(dir, email = null) {
-      const key = cacheKey(dir);
-      const hit = usageCache.get(key);
-      if (hit && hit.email === email && Date.now() - hit.at < hit.ttl) return hit.value;
-      if (lastGoodUsage.get(key)?.email !== email) lastGoodUsage.delete(key);
-      const entry: { at: number; ttl: number; email: string | null; value: Promise<AccountUsage> } = {
-        at: Date.now(),
-        ttl: USAGE_TTL_MS,
-        email,
-        value: Promise.resolve({ windows: [], error: null }),
-      };
-      entry.value = fetchUsage(dir).then((result) => {
-        if (usageCache.get(key) !== entry) return result;
-        if (!result.error) {
-          lastGoodUsage.set(key, { at: Date.now(), email, windows: result.windows });
-          return result;
-        }
-        entry.ttl = USAGE_ERROR_TTL_MS;
-        const good = lastGoodUsage.get(key);
-        if (!good || good.email !== email) return result;
-        const time = new Date(good.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-        return { windows: good.windows, error: `${result.error}; showing usage from ${time}` };
-      });
-      usageCache.set(key, entry);
-      return entry.value;
-    },
-
-    pruneUsage(keepDirs) {
-      const keep = new Set([...keepDirs].map((dir) => (dir === "" ? "" : resolve(dir))));
-      for (const map of [usageCache, lastGoodUsage]) {
-        for (const key of map.keys()) {
-          if (!keep.has(key)) map.delete(key);
-        }
-      }
-    },
   };
 }

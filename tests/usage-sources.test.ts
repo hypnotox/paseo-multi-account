@@ -66,6 +66,7 @@ function claudeSource() {
     clock,
     listing,
     prune: handle.prune,
+    discoveredKeysFor: handle.discoveredKeysFor,
     /** The directories of the cards a whole global-scope call lists. */
     async listed() {
       const pending = listing();
@@ -133,6 +134,20 @@ describe("the Claude usage source", () => {
 
     expect(await listed()).toEqual([two(), three()].sort());
   });
+
+  it("tracks discovered keys per directory, replaces them on subsequent discovery, and prunes dropped directories", async () => {
+    const { listed, discoveredKeysFor, prune } = claudeSource();
+    await listed();
+    const initialTwo = discoveredKeysFor("claude", two());
+    const initialThree = discoveredKeysFor("claude", three());
+    expect(initialTwo).toHaveLength(1);
+    expect(initialThree).toHaveLength(1);
+
+    // Pruning drops removed directories' discovered keys immediately.
+    prune({ claude: new Set([three()]) });
+    expect(discoveredKeysFor("claude", two())).toEqual([]);
+    expect(discoveredKeysFor("claude", three())).toEqual(initialThree);
+  });
 });
 
 /** The Codex usage source with accounts 2 and 3 added, as Paseo's usage service calls it. */
@@ -157,6 +172,7 @@ function codexSource() {
     clock,
     listing,
     prune: handle.prune,
+    discoveredKeysFor: handle.discoveredKeysFor,
     async listed() {
       const pending = listing();
       clock.advance(SETTLE_MS);

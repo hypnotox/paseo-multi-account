@@ -1,10 +1,8 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { ProviderLaunch } from "@getpaseo/plugin/server/provider";
 import { hashAccountKey, type UsageAccount } from "@getpaseo/plugin/server/usage";
-import { CLAUDE_USAGE_SOURCE, CODEX_USAGE_SOURCE, type Provider } from "../shared/accounts.ts";
-
-const ANTIGRAVITY_USAGE_SOURCE = "multi-account-antigravity";
+import { ANTIGRAVITY_USAGE_SOURCE, CLAUDE_USAGE_SOURCE, CODEX_USAGE_SOURCE, type Provider } from "../shared/accounts.ts";
 
 // Paseo's built-in usage sources, copied by scripts/vendor-paseo-usage.sh, so an added account's
 // card reads exactly like the primary's.
@@ -83,8 +81,10 @@ function createSessionHideTracker(clock: UsageClock, settleMs: number, hideWindo
 }
 
 export interface UsageSourcesHandle {
-  /** Evicts session-hide tracker entries for removed or disabled directories. */
+  /** Evicts session-hide tracker and discovered-key entries for removed or disabled directories. */
   prune(keepDirs: Partial<Record<Provider, ReadonlySet<string>>>): void;
+  /** Account keys previously observed for an added directory during `discover()`, for exact reconciliation. */
+  discoveredKeysFor(provider: Provider, dir: string): string[];
 }
 
 /** Copies `process.env` without undefined values for `UsageScope` session environments. */
@@ -104,6 +104,27 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
   const clock = options.clock ?? systemClock;
   const settleMs = options.settleMs ?? HIDE_TIMING.settleMs;
   const hideWindowMs = options.hideWindowMs ?? HIDE_TIMING.hideWindowMs;
+  /** Maps `resolvedDir -> Set<accountKey>` for keys observed when discovering added accounts. */
+  const discoveredByDir: Record<Provider, Map<string, Set<string>>> = {
+    claude: new Map(),
+    antigravity: new Map(),
+    codex: new Map(),
+  };
+  const recordDiscovered = (provider: Provider, dir: string, accounts: readonly UsageAccount[]) => {
+    const resolved = resolve(dir);
+    if (!accounts.length) {
+      discoveredByDir[provider].delete(resolved);
+      return;
+    }
+    discoveredByDir[provider].set(resolved, new Set(accounts.map((account) => account.key)));
+  };
+  const pruneDiscovered = (provider: Provider, keepDirs: ReadonlySet<string> | undefined) => {
+    if (!keepDirs) return;
+    const resolvedKeep = new Set([...keepDirs].map((dir) => resolve(dir)));
+    for (const dir of discoveredByDir[provider].keys()) {
+      if (!resolvedKeep.has(dir)) discoveredByDir[provider].delete(dir);
+    }
+  };
 
   // Claude: the built-in discovery, run as if CLAUDE_CONFIG_DIR named the account. Without a launch
   // in the scope it reads that env. Its Pi and OMP logins are the built-in source's to show.
@@ -121,9 +142,15 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
       }
       const dirs = await claudeHidden.visible(() => options.addedDirs("claude"));
       const found = await Promise.all(
-        dirs.map((dir) => discoverClaude({ kind: "global" }, { env: { ...process.env, CLAUDE_CONFIG_DIR: dir }, home: options.home })),
+        dirs.map(async (dir) => {
+          const accounts = (
+            await discoverClaude({ kind: "global" }, { env: { ...process.env, CLAUDE_CONFIG_DIR: dir }, home: options.home })
+          ).filter((account) => account.harness === "Claude");
+          recordDiscovered("claude", dir, accounts);
+          return accounts;
+        }),
       );
-      return found.flat().filter((account) => account.harness === "Claude");
+      return found.flat();
     },
     fetch: (input) => fetchClaudeUsage(claudeInput.parse(input)),
   });
@@ -145,9 +172,15 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
       const dirs = await codexHidden.visible(() => options.addedDirs("codex"));
       const baseEnv = definedEnv(process.env);
       const found = await Promise.all(
-        dirs.map((dir) => discoverCodex({ kind: "session", provider: "codex", env: { ...baseEnv, HOME: options.home, CODEX_HOME: dir } })),
+        dirs.map(async (dir) => {
+          const accounts = (
+            await discoverCodex({ kind: "session", provider: "codex", env: { ...baseEnv, HOME: options.home, CODEX_HOME: dir } })
+          ).filter((account) => account.harness === "Codex");
+          recordDiscovered("codex", dir, accounts);
+          return accounts;
+        }),
       );
-      return found.flat().filter((account) => account.harness === "Codex");
+      return found.flat();
     },
     fetch: (input) => fetchCodexUsage(codexInput.parse(input)),
   });
@@ -167,13 +200,15 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
         (await options.addedDirs("antigravity")).map(async (dir) => {
           const email = await options.antigravityEmail(dir);
           const accounts = await usage.discover({ kind: "global", launch: options.antigravityLaunch(dir) });
-          return accounts.map((account) => ({
+          const mapped = accounts.map((account) => ({
             ...account,
-            key: hashAccountKey(`${dir}/antigravity-cli`),
+            key: hashAccountKey(resolve(join(dir, "antigravity-cli"))),
             harness: "Antigravity",
             provider: "antigravity",
             ...(email ? { label: email } : {}),
           }));
+          recordDiscovered("antigravity", dir, mapped);
+          return mapped;
         }),
       );
       return found.flat();
@@ -184,6 +219,12 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
     prune(keepDirs) {
       claudeHidden.prune(keepDirs.claude);
       codexHidden.prune(keepDirs.codex);
+      pruneDiscovered("claude", keepDirs.claude);
+      pruneDiscovered("antigravity", keepDirs.antigravity);
+      pruneDiscovered("codex", keepDirs.codex);
+    },
+    discoveredKeysFor(provider, dir) {
+      return [...(discoveredByDir[provider].get(resolve(dir)) ?? [])];
     },
   };
 }

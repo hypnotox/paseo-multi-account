@@ -1,15 +1,11 @@
-import { usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { useEffect, useState } from "react";
+import { useRpc } from "@getpaseo/plugin/client";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { z } from "zod";
-import { type Account, accountInfoRpc, CLAUDE_USAGE_SOURCE, CODEX_USAGE_SOURCE, type Provider, type UsageWindow } from "../shared/accounts";
+import { type Account, accountInfoRpc, type Provider } from "../shared/accounts";
 
-/** What the host and Paseo's usage report say about one account. */
+/** What the host reports about one configured account (email, CLI commands, and mirror status). */
 export interface AccountDetails {
   email: string | null;
-  plan: string | null;
-  windows: UsageWindow[];
-  /** Why usage is missing, such as a signed-out account. */
-  usageError: string | null;
   /** The shell command that signs the account in. Null for a blocked account. */
   signIn: string | null;
   /** The shell command that starts the harness on the account. Null for a blocked account. */
@@ -23,107 +19,69 @@ export interface AccountDetails {
 /** Details by account id. */
 type Accounts = Readonly<Record<string, AccountDetails>>;
 type InfoRpc = (input: z.input<typeof accountInfoRpc.input>) => Promise<z.infer<typeof accountInfoRpc.output>>;
-type Paseo = ReturnType<typeof usePaseo>;
 
-/**
- * Details are kept per provider for the app's lifetime: an open list shows the last result at once
- * and refreshes it only when it is older than this, so opening the list does not hit every
- * provider's usage source each time.
- */
 const DETAILS_TTL_MS = 5 * 60_000;
-/** Providers whose usage comes from Paseo's usage report, which names each login "<label> (<email>)". */
-const PASEO_USAGE: Partial<Record<Provider, { sources: ReadonlySet<string>; label: string }>> = {
-  claude: { sources: new Set(["claude", CLAUDE_USAGE_SOURCE]), label: "Claude" },
-  codex: { sources: new Set(["codex", CODEX_USAGE_SOURCE]), label: "Codex" },
-};
-/** `configured` names the accounts the details were loaded for, so a changed list loads again. */
-const detailsCache = new Map<Provider, { at: number; configured: string; accounts: Accounts }>();
-/** Latest `configured` signature seen per provider so a slow older fetch never overwrites a newer cache entry. */
-const latestConfigured = new Map<Provider, string>();
-/** By provider, configured accounts and step, so a request for an older list is not reused for a newer one. */
-const pendingDetails = new Map<string, Promise<Accounts>>();
+const cacheKey = (hostId: string, provider: Provider) => `${hostId}\n${provider}`;
 
-/**
- * Loads each account's email, sign-in command and mirror issues from the plugin server; asking
- * mirrors the added accounts' directories again. With `withUsage`, it also loads usage: Antigravity's
- * from the plugin server, Claude's and Codex's from Paseo's usage report, which names each login
- * "<Provider> (<email>)", from Paseo's own source or this plugin's source for added accounts.
- * Without it, or when the report or an account's entry is missing, an account keeps its previous usage.
- */
-async function fetchDetails(
-  provider: Provider,
-  disabledIds: ReadonlySet<string>,
-  withUsage: boolean,
-  info: InfoRpc,
-  paseo: Paseo,
-): Promise<Accounts> {
-  const previous = detailsCache.get(provider)?.accounts;
-  const { accounts } = await info({ provider, withUsage });
-  // Usage is a nice-to-have: show the accounts even when the report fails. Skip entirely when every account is disabled.
-  const paseoUsage = PASEO_USAGE[provider];
-  const anyEnabled = accounts.some(({ id }) => !disabledIds.has(id));
-  const usage = withUsage && anyEnabled && paseoUsage ? await paseo.providers.listUsage().catch(() => null) : null;
+/** Canonical order-independent signature of configured account directories and enabled flags. */
+function configuredSignature(accounts: readonly Account[]): string {
+  return [...accounts]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map((account) => `${account.id}=${account.dir ?? ""}:${account.disabled ? 0 : 1}`)
+    .join("\n");
+}
+
+/** Cached per `(hostId, provider)` for the app's lifetime so reopening pickers shows logins immediately. */
+const detailsCache = new Map<string, { at: number; configured: string; accounts: Accounts }>();
+const latestConfigured = new Map<string, string>();
+const pendingDetails = new Map<string, Promise<Accounts>>();
+const refreshListeners = new Map<string, Set<() => void>>();
+
+async function fetchDetails(provider: Provider, info: InfoRpc): Promise<Accounts> {
+  const { accounts } = await info({ provider });
   const result: Record<string, AccountDetails> = {};
-  for (const { id, email, usage: own, signIn, launch, blocked, issues } of accounts) {
-    if (disabledIds.has(id)) {
-      result[id] = { email, plan: null, windows: [], usageError: null, signIn, launch, blocked, issues };
-      continue;
-    }
-    const kept = previous?.[id]?.email === email ? previous[id] : null;
-    const report =
-      email && paseoUsage
-        ? usage?.providers.find((p) => paseoUsage.sources.has(p.providerId) && p.displayName === `${paseoUsage.label} (${email})`)
-        : undefined;
-    if (own) {
-      result[id] = { email, plan: null, windows: own.windows, usageError: own.error, signIn, launch, blocked, issues };
-    } else if (report) {
-      const windows = (report.windows ?? []).map((w) => ({
-        label: w.label,
-        usedPct: w.usedPct ?? null,
-        resetsAt: w.resetsAt ?? null,
-        tone: w.tone ?? "default",
-      }));
-      result[id] = { email, plan: report.planLabel ?? null, windows, usageError: null, signIn, launch, blocked, issues };
-    } else {
-      const usageError = withUsage ? null : (kept?.usageError ?? null);
-      result[id] = { email, plan: kept?.plan ?? null, windows: kept?.windows ?? [], usageError, signIn, launch, blocked, issues };
-    }
+  for (const { id, email, signIn, launch, blocked, issues } of accounts) {
+    result[id] = { email, signIn, launch, blocked, issues };
   }
   return result;
 }
 
-/**
- * One request per provider, account list and step at a time. Only a result with usage is cached:
- * the logins alone are a preview of it.
- */
-function loadDetails(
-  provider: Provider,
-  configured: string,
-  disabledIds: ReadonlySet<string>,
-  withUsage: boolean,
-  info: InfoRpc,
-  paseo: Paseo,
-): Promise<Accounts> {
-  const key = `${provider}\n${configured}\n${withUsage}`;
-  let pending = pendingDetails.get(key);
+function loadDetails(hostId: string, provider: Provider, configured: string, info: InfoRpc): Promise<Accounts> {
+  const scopeKey = cacheKey(hostId, provider);
+  const reqKey = `${scopeKey}\n${configured}`;
+  let pending = pendingDetails.get(reqKey);
   if (!pending) {
-    pending = fetchDetails(provider, disabledIds, withUsage, info, paseo)
+    pending = fetchDetails(provider, info)
       .then((accounts) => {
-        if (withUsage && latestConfigured.get(provider) === configured) {
-          detailsCache.set(provider, { at: Date.now(), configured, accounts });
+        if (latestConfigured.get(scopeKey) === configured) {
+          detailsCache.set(scopeKey, { at: Date.now(), configured, accounts });
         }
         return accounts;
       })
-      .finally(() => pendingDetails.delete(key));
-    pendingDetails.set(key, pending);
+      .finally(() => pendingDetails.delete(reqKey));
+    pendingDetails.set(reqKey, pending);
   }
   return pending;
+}
+
+/**
+ * Marks the cached `(hostId, provider)` details stale without wiping displayed values, and
+ * triggers a fresh `accounts.info` load for any mounted consumer.
+ */
+export function triggerAccountDetailsRefresh(hostId: string, provider: Provider): void {
+  const scopeKey = cacheKey(hostId, provider);
+  const existing = detailsCache.get(scopeKey);
+  if (existing) detailsCache.set(scopeKey, { ...existing, at: 0 });
+  const listeners = refreshListeners.get(scopeKey);
+  if (listeners) {
+    for (const notify of listeners) notify();
+  }
 }
 
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export interface AccountDetailsState {
-  /** By account id; null before anything loaded. An account added since the last load has no entry yet. */
+  /** By account id; null before anything loaded. */
   accounts: Accounts | null;
   /** A load runs, the first one or a refresh. */
   loading: boolean;
@@ -134,51 +92,60 @@ export interface AccountDetailsState {
 }
 
 /**
- * The provider's account details: the cached ones at once, loaded again when stale, changed or
- * refreshed, and with `reloadOnMount` also when the component mounts. A load shows the logins first,
- * which are quick, then the usage, which can take many seconds.
+ * Host details for a managed provider's configured accounts: email, sign-in/launch commands, and
+ * mirror issues (asking also re-mirrors enabled added directories). Usage comes separately from
+ * the shared usage store.
  */
 export function useAccountDetails(
+  hostId: string,
   provider: Provider,
   accounts: readonly Account[],
   { reloadOnMount = false }: { reloadOnMount?: boolean } = {},
 ): AccountDetailsState {
-  const paseo = usePaseo();
   const info = useRpc(accountInfoRpc);
-  const [details, setDetails] = useState<Accounts | null>(() => detailsCache.get(provider)?.accounts ?? null);
+  const scopeKey = cacheKey(hostId, provider);
+  const prevScopeRef = useRef(scopeKey);
+  const [details, setDetails] = useState<Accounts | null>(() => detailsCache.get(scopeKey)?.accounts ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  /** How often a load was asked for; any ask skips the cache's freshness check. */
   const [refreshes, setRefreshes] = useState(reloadOnMount ? 1 : 0);
-  const configured = accounts.map((account) => `${account.id}=${account.dir ?? ""}:${account.disabled ? 0 : 1}`).join("\n");
-  const disabledKey = accounts
-    .filter((account) => account.disabled)
-    .map((account) => account.id)
-    .join(",");
+  const configured = configuredSignature(accounts);
+
+  const refresh = useCallback(() => {
+    setRefreshes((count) => count + 1);
+  }, []);
+
+  useEffect(() => {
+    let set = refreshListeners.get(scopeKey);
+    if (!set) {
+      set = new Set();
+      refreshListeners.set(scopeKey, set);
+    }
+    set.add(refresh);
+    return () => {
+      set.delete(refresh);
+      if (set.size === 0) refreshListeners.delete(scopeKey);
+    };
+  }, [scopeKey, refresh]);
+
   useEffect(() => {
     let live = true;
-    latestConfigured.set(provider, configured);
-    const disabledIds = new Set(disabledKey ? disabledKey.split(",") : []);
-    const cached = detailsCache.get(provider);
-    setDetails(cached?.accounts ?? null);
+    latestConfigured.set(scopeKey, configured);
+    const cached = detailsCache.get(scopeKey);
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      setDetails(cached?.accounts ?? null);
+    } else if (cached?.accounts) {
+      setDetails(cached.accounts);
+    }
     const fresh = refreshes === 0 && cached?.configured === configured && Date.now() - cached.at < DETAILS_TTL_MS;
-    // A load the previous run started may have been cut off; this run decides alone.
     setLoading(!fresh);
     if (fresh) return;
     setError(null);
-    let withUsage = false;
-    loadDetails(provider, configured, disabledIds, false, info, paseo).then(
-      (accounts) => {
-        // The usage may have arrived first; the logins alone would hide it again.
-        if (live && !withUsage) setDetails(accounts);
-      },
-      () => {},
-    );
-    loadDetails(provider, configured, disabledIds, true, info, paseo)
+    loadDetails(hostId, provider, configured, info)
       .then(
-        (accounts) => {
-          withUsage = true;
-          if (live) setDetails(accounts);
+        (loaded) => {
+          if (live) setDetails(loaded);
         },
         (err: unknown) => {
           if (live) setError(errorText(err));
@@ -190,6 +157,7 @@ export function useAccountDetails(
     return () => {
       live = false;
     };
-  }, [configured, disabledKey, info, paseo, provider, refreshes]);
-  return { accounts: details, loading, error, refresh: () => setRefreshes((count) => count + 1) };
+  }, [configured, hostId, info, provider, refreshes, scopeKey]);
+
+  return { accounts: details, loading, error, refresh };
 }

@@ -1,6 +1,6 @@
 {
   "id": "multi-account",
   "name": "Accounts",
-  "description": "Several logins per harness: pick the Claude, Antigravity or Codex account per session and move running Claude or Antigravity sessions to another account.",
-  "requirements": { "paseo": ">=0.20.3" }
+  "description": "Several logins per harness and synced usage meters: pick Claude, Antigravity or Codex accounts per session, move running sessions, and track usage across all providers.",
+  "requirements": { "paseo": ">=0.22.4" }
 }

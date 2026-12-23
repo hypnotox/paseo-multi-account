@@ -7,6 +7,8 @@ import { claudeHarness } from "./server/claude.ts";
 import { codexHarness } from "./server/codex.ts";
 import { type AccountHarness, expandHome } from "./server/harness.ts";
 import { createMirrors, mirrorKey } from "./server/mirror-runner.ts";
+import type { ManagedUsageSlot } from "./server/reconcile-usage.ts";
+import { createUsageService, defaultUsageCliRunner } from "./server/usage-cli.ts";
 import { registerUsageSources } from "./server/usage-sources.ts";
 import {
   ACCOUNT_KEY,
@@ -26,6 +28,7 @@ import {
   resolveAccount,
   resolveDraftAccount,
 } from "./shared/accounts.ts";
+import { listUsageRpc, refreshUsageRpc, usagePinSettings } from "./shared/usage.ts";
 
 // paseo-continuity's public metadata key on a handoff successor: the predecessor's agent id.
 const PREDECESSOR_KEY = "paseo-continuity.predecessor";
@@ -102,6 +105,8 @@ export default function contribute(server: PluginServerContext) {
   let subscribeSeq = 0;
 
   const settings = server.registerSettings(accountSettings);
+  server.registerSettings(usagePinSettings);
+
   const readSettings = async (): Promise<AccountSettings> => {
     const seqBefore = subscribeSeq;
     const state = await settings.read();
@@ -135,10 +140,51 @@ export default function contribute(server: PluginServerContext) {
     antigravityEmail: antigravity.email,
   });
 
+  const resolveManagedSlots = async (): Promise<ManagedUsageSlot[]> => {
+    const values = await readSettings();
+    const perProvider = await Promise.all(
+      PROVIDERS.map(async (provider): Promise<ManagedUsageSlot[]> => {
+        const harness = harnesses[provider];
+        const directories = await directoriesOf(values, provider);
+        const accounts = accountsOf(values, provider);
+        const slots = await Promise.all(
+          accounts.map(async (account): Promise<ManagedUsageSlot | null> => {
+            const directory = directories.get(account.id);
+            if (directory?.issue) return null;
+            const dir = directory?.dir ?? null;
+            const resolvedDir = resolve(dir ?? harness.primaryDir);
+            const [email, localKeys] = await Promise.all([harness.email(dir), harness.usageKeys(dir)]);
+            const discovered = dir ? usageSources.discoveredKeysFor(provider, resolvedDir) : [];
+            const fallbackKeys = new Set<string>(localKeys.fallback);
+            const explicitKeys = new Set<string>(localKeys.explicit);
+            for (const key of discovered) {
+              if (!fallbackKeys.has(key)) explicitKeys.add(key);
+            }
+            return {
+              provider,
+              accountId: account.id,
+              dir: resolvedDir,
+              disabled: account.disabled,
+              email,
+              explicitKeys,
+              fallbackKeys,
+            };
+          }),
+        );
+        return slots.filter((slot): slot is ManagedUsageSlot => slot !== null);
+      }),
+    );
+    return perProvider.flat();
+  };
+
+  const usageService = createUsageService({
+    run: defaultUsageCliRunner(),
+    resolveSlots: resolveManagedSlots,
+  });
+
   const pruneCaches = (values: AccountSettings) => {
     const mirrorKeep = new Set<string>();
     const antigravityKeep = new Set<string>();
-    if (!values.antigravity.primaryDisabled) antigravityKeep.add("");
     const claudeKeep = new Set<string>();
     const codexKeep = new Set<string>();
 
@@ -153,8 +199,7 @@ export default function contribute(server: PluginServerContext) {
       }
     }
     mirrors.prune(mirrorKeep);
-    antigravity.pruneUsage(antigravityKeep);
-    usageSources.prune({ claude: claudeKeep, codex: codexKeep });
+    usageSources.prune({ claude: claudeKeep, antigravity: antigravityKeep, codex: codexKeep });
   };
 
   /** The settings of the latest change, so a new subscriber cannot get an older state after it. */
@@ -187,6 +232,7 @@ export default function contribute(server: PluginServerContext) {
     latest = state.values;
     recordConfigured(state.values);
     pruneCaches(state.values);
+    usageService.invalidate();
     void mirrorAll(state.values).catch((err: unknown) => warn("could not mirror accounts after a settings change", err));
     for (const push of feeds) push(state.values);
   });
@@ -255,7 +301,7 @@ export default function contribute(server: PluginServerContext) {
     return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: account.id } };
   });
 
-  server.handle(accountInfoRpc, async ({ provider, withUsage }) => {
+  server.handle(accountInfoRpc, async ({ provider }) => {
     const harness = harnesses[provider];
     const values = await readSettings();
     const directories = await directoriesOf(values, provider);
@@ -265,17 +311,13 @@ export default function contribute(server: PluginServerContext) {
         return { id: account.id, email: null, signIn: null, launch: null, blocked: true, issues: [directory.issue] };
       }
       const dir = directory?.dir ?? null;
-      const mirrorPromise =
-        dir && !account.disabled ? mirrors.run(provider, dir, () => isMirrorEligible(provider, dir, false)) : Promise.resolve([]);
-      const email = await harness.email(dir);
-      const usagePromise =
-        !account.disabled && withUsage && email && harness.usage ? harness.usage(dir, email) : Promise.resolve(undefined);
-      const [issues, usage] = await Promise.all([mirrorPromise, usagePromise]);
+      const [issues, email] = await Promise.all([
+        dir && !account.disabled ? mirrors.run(provider, dir, () => isMirrorEligible(provider, dir, false)) : Promise.resolve([]),
+        harness.email(dir),
+      ]);
       return {
         id: account.id,
         email,
-        // A signed-out or disabled login has no usage to fetch; asking would also cache errors past sign-in.
-        ...(usage !== undefined ? { usage } : {}),
         signIn: harness.signInCommand(dir),
         launch: harness.launchCommand(dir),
         blocked: false,
@@ -284,6 +326,9 @@ export default function contribute(server: PluginServerContext) {
     });
     return { accounts: await Promise.all(accounts) };
   });
+
+  server.handle(listUsageRpc, () => usageService.list());
+  server.handle(refreshUsageRpc, ({ key }) => usageService.refresh(key));
 
   server.handle(cleanupAccountRpc, async ({ provider, accountId }, { paseo }) => {
     const values = await readSettings();

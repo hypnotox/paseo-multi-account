@@ -239,6 +239,7 @@ describe("createMirrors", () => {
     launch: (env) => ({ env }),
     mirror,
     email: async () => null,
+    usageKeys: async () => ({ explicit: [], fallback: [] }),
     signInCommand: () => "claude auth login",
     launchCommand: () => "claude",
   });

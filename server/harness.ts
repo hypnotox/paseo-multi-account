@@ -1,6 +1,6 @@
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
-import type { AccountUsage } from "../shared/accounts.ts";
 
 export type Env = Record<string, string>;
 
@@ -8,6 +8,14 @@ export type Env = Record<string, string>;
 interface AccountLaunch {
   env: Env;
   wrap?: PluginLaunchWrap;
+}
+
+/** Non-secret Paseo usage account keys derived locally from a harness login directory. */
+interface HarnessUsageKeys {
+  /** Authoritative account, workspace, or directory keys that identify one specific login. */
+  readonly explicit: readonly string[];
+  /** Deterministic route-hash fallbacks emitted by Paseo only when credentials are expired or unresolved. */
+  readonly fallback: readonly string[];
 }
 
 /**
@@ -31,12 +39,17 @@ export interface AccountHarness {
   mirror(dir: string): Promise<string[]>;
   /** The email the account is signed in with; null when signed out or unknown. */
   email(dir: string | null): Promise<string | null>;
+  /** Non-secret Paseo usage account keys expected for this login directory, split into explicit vs fallback keys. */
+  usageKeys(dir: string | null): Promise<HarnessUsageKeys>;
   /** The shell command, for fish and POSIX shells, that signs the account in (primary or added). */
   signInCommand(dir: string | null): string;
   /** The shell command, for fish and POSIX shells, that starts the harness on the account. */
   launchCommand(dir: string | null): string;
-  /** For a harness whose Paseo usage report is refreshed by hand: the account's usage, fetched now or cached. */
-  usage?(dir: string | null, email?: string | null): Promise<AccountUsage>;
+}
+
+/** SHA-256 hex digest matching Paseo's `hashAccountKey` without importing `@getpaseo/plugin` in mirror harnesses. */
+export function hashKey(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
 }
 
 /** The absolute path of a configured account directory, which is absolute or starts with `~/`. */

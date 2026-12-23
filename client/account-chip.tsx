@@ -25,7 +25,7 @@ import { AccountList } from "./account-list";
  * inline there, each by its label or else its bare number, instead of opening a dialog. Running
  * sessions show the account as a pill. Hidden when only the primary account is enabled.
  */
-export function AccountChip({ theme, layout }: PluginComposerItemProps) {
+export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
   const composer = useComposer();
   const settingsState = useSettings(accountSettings);
   const settings = settingsState.status === "ready" ? settingsState.values : DEFAULT_SETTINGS;
@@ -114,6 +114,7 @@ export function AccountChip({ theme, layout }: PluginComposerItemProps) {
         <Modal.Content>
           <AccountList
             theme={theme}
+            hostId={host.id}
             provider={provider}
             settings={settings}
             current={account.id}

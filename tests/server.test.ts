@@ -14,6 +14,7 @@ import {
   CODEX_USAGE_SOURCE,
   cleanupAccountRpc,
 } from "../shared/accounts.ts";
+import { listUsageRpc, refreshUsageRpc, usagePinSettings } from "../shared/usage.ts";
 import { cardDirs, codexCardDirs, isolateLogins, signInClaude, signInCodex, tempDir } from "./helpers.ts";
 
 const temp = tempDir();
@@ -68,18 +69,28 @@ function start(initial: AccountSettings) {
   const handlers = new Map<string, Handler>();
   const hooks = new Map<string, Handler>();
   const usageSources = new Map<string, UsageSourceRegistration>();
+  const registeredSettings = new Set<string>();
   let current = initial;
   let listener: ((state: unknown) => unknown) | null = null;
   const state = () => ({ status: "ready", revision: "1", values: current });
   const server = {
     handle: (contract: { name: string }, handler: Handler) => handlers.set(contract.name, handler),
-    registerSettings: () => ({
-      read: async () => state(),
-      subscribe: (next: (state: unknown) => unknown) => {
-        listener = next;
-        return () => {};
-      },
-    }),
+    registerSettings: (definition: { id: string }) => {
+      registeredSettings.add(definition.id);
+      if (definition.id === accountSettings.id) {
+        return {
+          read: async () => state(),
+          subscribe: (next: (state: unknown) => unknown) => {
+            listener = next;
+            return () => {};
+          },
+        };
+      }
+      return {
+        read: async () => ({ status: "ready", revision: "1", values: { pins: null, order: [] } }),
+        subscribe: () => () => {},
+      };
+    },
     registerUsageSource: (source: UsageSourceRegistration) => usageSources.set(source.id, source),
     addHook: (name: string, handler: Handler) => {
       hooks.set(name, handler);
@@ -126,6 +137,8 @@ function start(initial: AccountSettings) {
   return {
     metadata,
     liveAgents,
+    registeredSettings,
+    handlers,
     setListBehavior(opts: { rejectBackgroundList?: boolean; listPageSize?: number }) {
       if (opts.rejectBackgroundList !== undefined) rejectBackgroundList = opts.rejectBackgroundList;
       if (opts.listPageSize !== undefined) listPageSize = opts.listPageSize;
@@ -153,12 +166,11 @@ function start(initial: AccountSettings) {
       vi.useRealTimers();
       return codexCardDirs((await listing) ?? []);
     },
-    info: (provider: string, withUsage = false) =>
-      handlers.get(accountInfoRpc.name)?.({ provider, withUsage } as never, { paseo } as never) as Promise<{
+    info: (provider: string) =>
+      handlers.get(accountInfoRpc.name)?.({ provider } as never, { paseo } as never) as Promise<{
         accounts: {
           id: string;
           email: string | null;
-          usage?: unknown;
           signIn: string | null;
           launch: string | null;
           blocked: boolean;
@@ -465,14 +477,18 @@ describe("account info", () => {
     });
   });
 
-  it("asks for no usage of a signed-out account, so its error does not outlive the sign-in", async () => {
-    const { info } = start(configured());
+  it("registers usage pin settings and usage RPCs alongside account host info", async () => {
+    const { info, registeredSettings, handlers } = start(configured());
 
-    const { accounts } = await info("antigravity", true);
+    expect(registeredSettings.has(accountSettings.id)).toBe(true);
+    expect(registeredSettings.has(usagePinSettings.id)).toBe(true);
+    expect(handlers.has(listUsageRpc.name)).toBe(true);
+    expect(handlers.has(refreshUsageRpc.name)).toBe(true);
 
-    expect(accounts.map((account) => [account.id, account.email, "usage" in account])).toEqual([
-      ["1", null, false],
-      ["2", null, false],
+    const { accounts } = await info("antigravity");
+    expect(accounts.map((account) => [account.id, account.email])).toEqual([
+      ["1", null],
+      ["2", null],
     ]);
   });
 
@@ -564,7 +580,7 @@ describe("disabled accounts on the server", () => {
     expect((await open({ provider: "claude", metadata: { claudeAccount: "1" } }))?.env).toEqual({});
   });
 
-  it("excludes disabled added Codex accounts from usage cards and skips Antigravity usage for disabled signed-in accounts", async () => {
+  it("excludes disabled added Codex accounts from usage cards and reports Antigravity email without mirroring disabled directories", async () => {
     const base = configured();
     const settings = accountSettings.schema.parse({
       ...base,
@@ -577,9 +593,8 @@ describe("disabled accounts on the server", () => {
     const { codexCards, info } = start(settings);
 
     expect(await codexCards()).toEqual([]);
-    const { accounts } = await info("antigravity", true);
+    const { accounts } = await info("antigravity");
     expect(accounts[1]).toMatchObject({ id: "2", email: "two@example.com" });
-    expect("usage" in (accounts[1] ?? {})).toBe(false);
   });
 });
 

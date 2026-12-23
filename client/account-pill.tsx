@@ -225,6 +225,7 @@ function AccountPopover(props: PluginButtonContentProps) {
   return (
     <AccountList
       theme={props.theme}
+      hostId={props.host.id}
       provider={provider}
       settings={settings}
       current={current}

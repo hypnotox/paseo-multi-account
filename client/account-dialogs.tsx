@@ -1,4 +1,4 @@
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -24,6 +24,8 @@ import {
   updateAccount,
   willReenablePrimaryOnRemove,
 } from "../shared/accounts";
+import { pruneManagedAccountPins } from "../shared/reconcile";
+import { usagePinSettings } from "../shared/usage";
 import { Button, Checkbox, TextField, type Theme, ToggleSwitch } from "./ui";
 
 /** Saves the provider's next settings object; resolves to why it could not, or null. */
@@ -183,6 +185,7 @@ export function EditAccountDialog({
   onClose,
 }: EditAccountDialogProps) {
   const cleanup = useRpc(cleanupAccountRpc);
+  const pinConfig = useSettings(usagePinSettings);
   const toast = useToast();
   const [label, setLabel] = useState(account.label ?? "");
   const [color, setColor] = useState(account.color);
@@ -232,6 +235,10 @@ export function EditAccountDialog({
       if (saveError !== null) {
         setError(saveError);
         return;
+      }
+      if (pinConfig.status === "ready") {
+        const nextPins = pruneManagedAccountPins(pinConfig.values, provider, account.id);
+        await pinConfig.save(nextPins, pinConfig.revision).catch(() => {});
       }
       if (deleteDirectory && !blocked && account.dir !== null) {
         try {

@@ -1,76 +1,87 @@
 import { usePaseo } from "@getpaseo/plugin/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import type { Provider } from "../shared/accounts";
+import { type ProviderSnapshot, type ProviderWatcher, watchProviders } from "./provider-watch";
 
 type Paseo = ReturnType<typeof usePaseo>;
-type SnapshotEntry = Awaited<ReturnType<Paseo["providers"]["snapshot"]>>["entries"][number];
 
-type ProviderEnabledMap = Readonly<Record<Provider, boolean>>;
+interface SharedProviderStore {
+  getSnapshot(): ReadonlyMap<string, boolean> | null;
+  subscribe(listener: () => void): () => void;
+  applyLocal(provider: string, value: boolean): void;
+}
 
-const ALL_ENABLED: ProviderEnabledMap = { claude: true, antigravity: true, codex: true };
+const stores = new WeakMap<object, SharedProviderStore>();
 
-function applyEntries(
-  entries: readonly SnapshotEntry[],
-  previous: ProviderEnabledMap | null,
-  skip: ReadonlySet<Provider> = new Set(),
-): ProviderEnabledMap {
-  const byProvider = new Map(entries.map((entry) => [entry.provider, entry.enabled !== false]));
-  return {
-    claude: skip.has("claude") ? (previous?.claude ?? true) : (byProvider.get("claude") ?? previous?.claude ?? true),
-    antigravity: skip.has("antigravity")
-      ? (previous?.antigravity ?? true)
-      : (byProvider.get("antigravity") ?? previous?.antigravity ?? true),
-    codex: skip.has("codex") ? (previous?.codex ?? true) : (byProvider.get("codex") ?? previous?.codex ?? true),
-  };
+function getProviderStore(paseo: Paseo): SharedProviderStore {
+  let store = stores.get(paseo);
+  if (!store) {
+    let snapshot: ReadonlyMap<string, boolean> | null = null;
+    let watcher: ProviderWatcher | null = null;
+    const listeners = new Set<() => void>();
+
+    const publish = (next: ReadonlyMap<string, boolean>) => {
+      snapshot = next;
+      for (const listener of listeners) listener();
+    };
+
+    store = {
+      getSnapshot: () => snapshot,
+      subscribe(listener) {
+        listeners.add(listener);
+        if (!watcher) {
+          watcher = watchProviders(
+            {
+              snapshot: () => paseo.providers.snapshot() as Promise<ProviderSnapshot>,
+              subscribe: (handler) => paseo.providers.subscribe((update) => handler(update as ProviderSnapshot)),
+            },
+            publish,
+          );
+        }
+        return () => {
+          listeners.delete(listener);
+          if (listeners.size === 0 && watcher) {
+            watcher.stop();
+            watcher = null;
+          }
+        };
+      },
+      applyLocal(provider, value) {
+        if (watcher) {
+          watcher.applyLocal(provider, value);
+        } else {
+          const next = new Map(snapshot ?? []);
+          next.set(provider, value);
+          publish(next);
+        }
+      },
+    };
+    stores.set(paseo, store);
+  }
+  return store;
 }
 
 export interface ProviderEnabledState {
-  /** Null until Paseo's initial provider snapshot resolves, so disabled providers do not mount early. */
-  enabled: ProviderEnabledMap | null;
-  /** Providers whose `providers[id].enabled` toggle patch is currently in flight. */
+  /** All Paseo providers' enabled flags; null until the initial snapshot resolves. */
+  enabled: ReadonlyMap<string, boolean> | null;
+  /** Managed providers whose `providers[id].enabled` toggle patch is currently in flight. */
   toggling: Readonly<Partial<Record<Provider, boolean>>>;
   /** Patches Paseo's `providers[provider].enabled` setting; resolves to an error message or null. */
   setEnabled(provider: Provider, value: boolean): Promise<string | null>;
 }
 
 /**
- * Tracks Paseo's own `providers[provider].enabled` state for Claude, Antigravity and Codex.
- * Subscribes to live snapshot updates before fetching the initial snapshot so changes from
- * Paseo's own Settings screen appear immediately without missing an event or being overwritten
- * by an older initial snapshot.
+ * Tracks Paseo's own `providers[id].enabled` state across every provider (including unmanaged usage
+ * sources such as OpenCode). Shares one ref-counted watcher per Paseo client so the sidebar and
+ * Accounts screen never open duplicate subscriptions or drift on local toggles.
  */
 export function useProviderEnabled(): ProviderEnabledState {
   const paseo = usePaseo();
-  const [enabled, setEnabledState] = useState<ProviderEnabledMap | null>(null);
   const [toggling, setToggling] = useState<Partial<Record<Provider, boolean>>>({});
-  /** Providers updated by a live event or local patch while the initial snapshot is still in flight. */
-  const fresherRef = useRef<Set<Provider>>(new Set());
 
-  useEffect(() => {
-    let live = true;
-    fresherRef.current = new Set();
-    const unsubscribe = paseo.providers.subscribe((update) => {
-      if (!live) return;
-      for (const entry of update.entries) {
-        if (entry.provider === "claude" || entry.provider === "antigravity" || entry.provider === "codex") {
-          fresherRef.current.add(entry.provider);
-        }
-      }
-      setEnabledState((previous) => applyEntries(update.entries, previous));
-    });
-    paseo.providers.snapshot().then(
-      (snapshot) => {
-        if (live) setEnabledState((previous) => applyEntries(snapshot.entries, previous, fresherRef.current));
-      },
-      () => {
-        if (live) setEnabledState((previous) => previous ?? ALL_ENABLED);
-      },
-    );
-    return () => {
-      live = false;
-      unsubscribe();
-    };
-  }, [paseo]);
+  const subscribe = useCallback((listener: () => void) => getProviderStore(paseo).subscribe(listener), [paseo]);
+  const getSnapshot = useCallback(() => getProviderStore(paseo).getSnapshot(), [paseo]);
+  const enabled = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const setEnabled = useCallback(
     async (provider: Provider, value: boolean): Promise<string | null> => {
@@ -78,11 +89,7 @@ export function useProviderEnabled(): ProviderEnabledState {
       try {
         const { config } = await paseo.config.patch({ providers: { [provider]: { enabled: value } } });
         const committed = config.providers?.[provider]?.enabled ?? value;
-        fresherRef.current.add(provider);
-        setEnabledState((previous) => {
-          const base = previous ?? ALL_ENABLED;
-          return { ...base, [provider]: committed };
-        });
+        getProviderStore(paseo).applyLocal(provider, committed);
         return null;
       } catch (err) {
         return err instanceof Error ? err.message : String(err);

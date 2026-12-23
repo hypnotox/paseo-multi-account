@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { syncProfile } from "./claude-profile.ts";
-import { type AccountHarness, shellWord } from "./harness.ts";
+import { type AccountHarness, hashKey, shellWord } from "./harness.ts";
 import { type MirrorEntry, mirrorEntries } from "./mirror.ts";
 
 const entries = (names: readonly string[], options: Omit<MirrorEntry, "path"> = {}, parent = ""): MirrorEntry[] =>
@@ -69,6 +69,25 @@ export function claudeHarness(home: string): AccountHarness {
       } catch {
         return null;
       }
+    },
+
+    async usageKeys(dir) {
+      const explicit: string[] = [];
+      try {
+        const profile: unknown = JSON.parse(await readFile(profileOf(dir), "utf8"));
+        const oauth = (profile as { oauthAccount?: { accountUuid?: unknown; organizationUuid?: unknown } } | null)?.oauthAccount;
+        if (
+          typeof oauth?.accountUuid === "string" &&
+          oauth.accountUuid &&
+          typeof oauth?.organizationUuid === "string" &&
+          oauth.organizationUuid
+        ) {
+          explicit.push(`${oauth.accountUuid}.${oauth.organizationUuid}`);
+        }
+      } catch {}
+      const target = resolve(dir ?? primaryDir);
+      const fallback = [hashKey(JSON.stringify({ store: "claude", path: join(target, ".credentials.json") }))];
+      return { explicit, fallback };
     },
 
     signInCommand: (dir) => (dir ? `env CLAUDE_CONFIG_DIR=${shellWord(dir)} claude auth login` : "claude auth login"),
