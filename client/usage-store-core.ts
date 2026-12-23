@@ -32,10 +32,19 @@ export interface UsageStoreRegistryOptions {
 
 const DEFAULT_POLL_INTERVAL_MS = 60_000;
 
+function mergeSingleReading(existing: readonly Reading[], key: string, updated: Reading | undefined): Reading[] {
+  if (!updated) return existing.filter((r) => r.key !== key);
+  return existing.some((r) => r.key === key) ? existing.map((r) => (r.key === key ? updated : r)) : [...existing, updated];
+}
+
 /**
- * Host-keyed registry of shared usage stores. Each host store owns at most one polling interval
- * strictly while at least one subscriber is mounted (stopping immediately on `1 -> 0` unsubscribe),
- * and immediately re-polls on remount when the cached snapshot is older than `pollIntervalMs`.
+ * Host-keyed registry of shared usage stores. Each host store:
+ * - Owns at most one polling interval strictly while at least one subscriber is mounted (`0 <-> 1`).
+ * - Re-polls immediately on remount when the cached full list is older than `pollIntervalMs`.
+ * - Queues one follow-up poll if `pollNow()` is requested while a poll is already in flight.
+ * - Preserves last-known reports while surfacing transport failure on background poll errors.
+ * - Rebases concurrent single-account refreshes so reversed completions cannot undo each other,
+ *   and never extends the full-list freshness timestamp on a single-account refresh.
  */
 export function createUsageStoreRegistry(options: UsageStoreRegistryOptions = {}): { get(hostId: string): HostUsageStore } {
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
@@ -51,9 +60,11 @@ export function createUsageStoreRegistry(options: UsageStoreRegistryOptions = {}
       refreshingAll: false,
     };
     let seq = 0;
+    let refreshAllSeq = 0;
     let lastFetchedAt = 0;
     let timer: ReturnType<typeof setInterval> | null = null;
     let polling: Promise<void> | null = null;
+    let repollQueued = false;
     const listeners = new Set<() => void>();
     const handles = new Map<symbol, UsageRpcHandles>();
 
@@ -74,23 +85,34 @@ export function createUsageStoreRegistry(options: UsageStoreRegistryOptions = {}
 
     function pollNow() {
       const currentHandles = activeHandles();
-      if (polling || !currentHandles) return;
+      if (!currentHandles) return;
+      if (polling) {
+        repollQueued = true;
+        return;
+      }
       const startSeq = seq;
       let run: Promise<void> | null = null;
       run = (async () => {
         try {
           const data = await currentHandles.read({});
           if (polling === run) polling = null;
-          if (seq !== startSeq) return;
-          seq += 1;
-          lastFetchedAt = now();
-          notify({ reports: data, failed: false, errorMessage: null });
+          if (seq === startSeq) {
+            seq += 1;
+            lastFetchedAt = now();
+            notify({ reports: data, failed: false, errorMessage: null });
+          }
         } catch (err: unknown) {
           if (polling === run) polling = null;
-          if (seq !== startSeq) return;
-          if (snapshot.reports === null) {
+          if (seq === startSeq) {
             const msg = err instanceof Error && err.message ? err.message : "Usage unavailable";
             notify({ failed: true, errorMessage: msg });
+          }
+        } finally {
+          if (repollQueued && listeners.size > 0) {
+            repollQueued = false;
+            pollNow();
+          } else {
+            repollQueued = false;
           }
         }
       })();
@@ -137,15 +159,26 @@ export function createUsageStoreRegistry(options: UsageStoreRegistryOptions = {}
       async refreshAccount(key) {
         const currentHandles = activeHandles();
         if (!currentHandles || snapshot.refreshingKeys.has(key)) return undefined;
+        const startSeq = seq;
+        const startAllSeq = refreshAllSeq;
         const nextKeys = new Set(snapshot.refreshingKeys);
         nextKeys.add(key);
         notify({ refreshingKeys: nextKeys });
         try {
           const data = await currentHandles.refresh({ key });
+          if (refreshAllSeq !== startAllSeq) {
+            // A full refresh completed after this single-account refresh started; keep the newer full snapshot.
+            return snapshot.reports?.find((r) => r.key === key);
+          }
+          const updated = data.find((r) => r.key === key);
           seq += 1;
-          lastFetchedAt = now();
-          notify({ reports: data, failed: false, errorMessage: null });
-          return data.find((r) => r.key === key);
+          if (seq - 1 === startSeq || snapshot.reports === null) {
+            notify({ reports: data, failed: false, errorMessage: null });
+          } else {
+            // Rebase only the refreshed key onto the latest snapshot so concurrent refreshes never undo each other.
+            notify({ reports: mergeSingleReading(snapshot.reports, key, updated) });
+          }
+          return updated;
         } finally {
           const after = new Set(snapshot.refreshingKeys);
           after.delete(key);
@@ -160,6 +193,7 @@ export function createUsageStoreRegistry(options: UsageStoreRegistryOptions = {}
         try {
           const data = await currentHandles.refresh({});
           seq += 1;
+          refreshAllSeq += 1;
           lastFetchedAt = now();
           notify({ reports: data, failed: false, errorMessage: null });
           return data;

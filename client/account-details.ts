@@ -1,5 +1,5 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { z } from "zod";
 import { type Account, accountInfoRpc, type Provider } from "../shared/accounts";
 
@@ -81,11 +81,11 @@ export function triggerAccountDetailsRefresh(hostId: string, provider: Provider)
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export interface AccountDetailsState {
-  /** By account id; null before anything loaded. */
+  /** By account id; null before anything loaded for the current host and configured directories. */
   accounts: Accounts | null;
   /** A load runs, the first one or a refresh. */
   loading: boolean;
-  /** Why the last load failed; the accounts then stay as they were. */
+  /** Why the last load failed; matching accounts stay as they were. */
   error: string | null;
   /** Loads the details again however fresh the cached ones are. */
   refresh(): void;
@@ -94,7 +94,8 @@ export interface AccountDetailsState {
 /**
  * Host details for a managed provider's configured accounts: email, sign-in/launch commands, and
  * mirror issues (asking also re-mirrors enabled added directories). Usage comes separately from
- * the shared usage store.
+ * the shared usage store. Tagged by `(scopeKey, configured)` so host switches or slot directory
+ * changes never briefly display a previous account's email or command.
  */
 export function useAccountDetails(
   hostId: string,
@@ -104,12 +105,14 @@ export function useAccountDetails(
 ): AccountDetailsState {
   const info = useRpc(accountInfoRpc);
   const scopeKey = cacheKey(hostId, provider);
-  const prevScopeRef = useRef(scopeKey);
-  const [details, setDetails] = useState<Accounts | null>(() => detailsCache.get(scopeKey)?.accounts ?? null);
+  const configured = configuredSignature(accounts);
+  const [state, setState] = useState<{ scopeKey: string; configured: string; accounts: Accounts } | null>(() => {
+    const cached = detailsCache.get(scopeKey);
+    return cached && cached.configured === configured ? { scopeKey, configured, accounts: cached.accounts } : null;
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshes, setRefreshes] = useState(reloadOnMount ? 1 : 0);
-  const configured = configuredSignature(accounts);
 
   const refresh = useCallback(() => {
     setRefreshes((count) => count + 1);
@@ -132,20 +135,18 @@ export function useAccountDetails(
     let live = true;
     latestConfigured.set(scopeKey, configured);
     const cached = detailsCache.get(scopeKey);
-    if (prevScopeRef.current !== scopeKey) {
-      prevScopeRef.current = scopeKey;
-      setDetails(cached?.accounts ?? null);
-    } else if (cached?.accounts) {
-      setDetails(cached.accounts);
+    const matchingCache = cached && cached.configured === configured ? cached : null;
+    if (matchingCache) {
+      setState({ scopeKey, configured, accounts: matchingCache.accounts });
     }
-    const fresh = refreshes === 0 && cached?.configured === configured && Date.now() - cached.at < DETAILS_TTL_MS;
+    const fresh = refreshes === 0 && matchingCache !== null && Date.now() - matchingCache.at < DETAILS_TTL_MS;
     setLoading(!fresh);
     if (fresh) return;
     setError(null);
     loadDetails(hostId, provider, configured, info)
       .then(
         (loaded) => {
-          if (live) setDetails(loaded);
+          if (live) setState({ scopeKey, configured, accounts: loaded });
         },
         (err: unknown) => {
           if (live) setError(errorText(err));
@@ -159,5 +160,13 @@ export function useAccountDetails(
     };
   }, [configured, hostId, info, provider, refreshes, scopeKey]);
 
-  return { accounts: details, loading, error, refresh };
+  const cachedNow = detailsCache.get(scopeKey);
+  const activeAccounts =
+    state && state.scopeKey === scopeKey && state.configured === configured
+      ? state.accounts
+      : cachedNow && cachedNow.configured === configured
+        ? cachedNow.accounts
+        : null;
+
+  return { accounts: activeAccounts, loading, error, refresh };
 }

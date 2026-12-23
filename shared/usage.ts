@@ -240,10 +240,15 @@ function compareAccounts(a: Pick<Selection, "provider" | "number" | "key">, b: P
 
 /**
  * Assigns stable account numbers for unmanaged readings while keeping managed slot numbers
- * (`accountId !== null`) untouched. A pinned unmanaged reading is bumped only if its saved number
- * now collides with a managed slot of the same provider.
+ * (`accountId !== null`) untouched. Any configured managed slot numbers supplied in
+ * `reservedManaged` are reserved even before a report arrives, and a pinned unmanaged reading is
+ * bumped whenever its saved number collides with a managed slot of the same provider.
  */
-export function arrange(reports: readonly Reading[], pins: readonly Selection[] | null): Reading[] {
+export function arrange(
+  reports: readonly Reading[],
+  pins: readonly Selection[] | null,
+  reservedManaged?: ReadonlyMap<string, ReadonlySet<number>>,
+): Reading[] {
   const rows = reports.map((report) => {
     if (report.accountId !== null) return { ...report };
     const saved = pins?.find((pin) => pin.key === report.key);
@@ -257,6 +262,15 @@ export function arrange(reports: readonly Reading[], pins: readonly Selection[] 
     taken.add(number);
     map.set(provider, taken);
   };
+
+  if (reservedManaged) {
+    for (const [provider, numbers] of reservedManaged) {
+      for (const number of numbers) {
+        reserve(managedNumbers, provider, number);
+        reserve(reserved, provider, number);
+      }
+    }
+  }
 
   for (const row of rows) {
     if (row.accountId !== null) {
@@ -386,6 +400,8 @@ export function groups(rows: readonly Reading[], pins: readonly Selection[], key
     if (!group.length) result.push(group);
     group.push({
       ...pin,
+      title: live?.title ?? pin.title,
+      number: live?.number ?? pin.number,
       accountId: live?.accountId ?? null,
       metrics,
       stale: live?.stale ?? true,

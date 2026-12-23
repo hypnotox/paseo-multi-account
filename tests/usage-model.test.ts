@@ -3,7 +3,9 @@ import { type AccountSettings, accountSettings, DEFAULT_SETTINGS } from "../shar
 import {
   buildOverviewSections,
   managedAccountKey,
+  managedSlotNumbers,
   parseManagedAccountKey,
+  pruneAccountPinsWithRetry,
   pruneManagedAccountPins,
   readingDisplayName,
   resolveReadingAccount,
@@ -182,21 +184,36 @@ describe("ordering, grouping, and pin toggling", () => {
     expect(togglePin(single, c1, { id: "weekly", label: "wk" })).toEqual([]);
   });
 
-  it("reserves unmanaged account numbers and bumps a pinned unmanaged row when a newly added managed slot claims its number", () => {
+  it("reserves configured managed slot numbers (even without readings) and preserves live bumped numbers in groups()", () => {
+    const cfg = accountSettings.schema.parse({
+      claude: {
+        added: [
+          { id: "2", color: "blue", dir: "~/.claude2" },
+          { id: "3", color: "green", dir: "~/.claude3" },
+        ],
+      },
+    });
+    // Account 2 has a live reading, Account 3 is configured without a reading yet.
     const managedTwo = managedReading("claude", "2");
     const unmanagedA = reading({ key: "u1", provider: "opencode-go", title: "OpenCode Go", number: 1 });
     const unmanagedB = reading({ key: "u2", provider: "opencode-go", title: "OpenCode Go", number: 1 });
     const unmanagedClaude = reading({ key: "pi-claude", provider: "claude", title: "Claude", number: 1 });
     const saved = [
       { key: "u2", provider: "opencode-go", title: "OpenCode Go", number: 1, metrics: [{ id: "weekly", label: "wk" }] },
+      { key: managedTwo.key, provider: "claude", title: "Claude", number: 2, metrics: [{ id: "weekly", label: "wk" }] },
       { key: "pi-claude", provider: "claude", title: "Claude", number: 2, metrics: [{ id: "weekly", label: "wk" }] },
     ];
 
-    const arranged = arrange([managedTwo, unmanagedA, unmanagedB, unmanagedClaude], saved);
+    const arranged = arrange([managedTwo, unmanagedA, unmanagedB, unmanagedClaude], saved, managedSlotNumbers(cfg));
     expect(arranged.find((r) => r.key === managedTwo.key)?.number).toBe(2);
-    expect(arranged.find((r) => r.key === "pi-claude")?.number).toBe(3);
+    // Bumped past BOTH managed Account 2 (with reading) AND configured Account 3 (without reading) -> #4!
+    expect(arranged.find((r) => r.key === "pi-claude")?.number).toBe(4);
     expect(arranged.find((r) => r.key === "u2")?.number).toBe(1);
     expect(arranged.find((r) => r.key === "u1")?.number).toBe(2);
+
+    // Sidebar `groups()` MUST preserve live arranged numbers ([2, 4]) instead of reverting to stale pin number 2!
+    const sidebarClaude = groups(arranged, saved).find((g) => g[0]?.provider === "claude");
+    expect(sidebarClaude?.map((r) => r.number)).toEqual([2, 4]);
   });
 });
 
@@ -252,13 +269,57 @@ describe("managed account reconciliation and visibility", () => {
     expect(restored.pins.map((p) => p.key)).toEqual([cl1.key, cl2.key, "op1"]);
   });
 
-  it("prunes pins and order entries when a managed account is removed", () => {
+  it("prunes pins and order entries reliably with conflict retries and reports persistent errors", async () => {
     const k1 = managedAccountKey("claude", "1");
     const k2 = managedAccountKey("claude", "2");
     const allPins = defaultPins([managedReading("claude", "1"), managedReading("claude", "2")]);
     const pruned = pruneManagedAccountPins({ pins: allPins, order: [k2, "op1", k1] }, "claude", "2");
     expect(pruned.pins?.map((p) => p.key)).toEqual([k1]);
     expect(pruned.order).toEqual(["op1", k1]);
+
+    // Retries on revision conflict from concurrent device edit and succeeds on attempt 2.
+    let reads = 0;
+    let writes = 0;
+    let stored = { pins: allPins, order: [k2, "op1", k1] };
+    const retried = await pruneAccountPinsWithRetry({
+      provider: "claude",
+      accountId: "2",
+      read: async () => ({ status: "ready", revision: String(++reads), values: stored }),
+      write: async ({ revision, values }) => {
+        writes += 1;
+        if (revision === "1") return { status: "conflict", error: "revision mismatch" };
+        stored = { pins: values.pins ?? [], order: values.order };
+        return { status: "saved", revision: "3", values };
+      },
+    });
+    expect(retried).toEqual({ ok: true });
+    expect(reads).toBe(2);
+    expect(writes).toBe(2);
+    expect(stored.order).toEqual(["op1", k1]);
+
+    // Skips write when slot is already absent (no-op).
+    let extraWrites = 0;
+    const noop = await pruneAccountPinsWithRetry({
+      provider: "claude",
+      accountId: "2",
+      read: async () => ({ status: "ready", revision: "3", values: stored }),
+      write: async () => {
+        extraWrites += 1;
+        return { status: "saved", revision: "4", values: stored };
+      },
+    });
+    expect(noop).toEqual({ ok: true });
+    expect(extraWrites).toBe(0);
+
+    // Reports persistent conflict failure after exhausting retries.
+    const failed = await pruneAccountPinsWithRetry({
+      provider: "claude",
+      accountId: "1",
+      maxAttempts: 2,
+      read: async () => ({ status: "ready", revision: "1", values: stored }),
+      write: async () => ({ status: "conflict", error: "busy" }),
+    });
+    expect(failed.ok).toBe(false);
   });
 
   it("builds Overview sections in Configure order, appends unmanaged logins under managed providers, and puts disabled providers last", () => {

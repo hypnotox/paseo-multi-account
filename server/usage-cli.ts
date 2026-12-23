@@ -46,31 +46,26 @@ export interface UsageService {
 
 /**
  * Server-side usage report reader and refresher backed by Paseo's CLI, reconciled with managed
- * multi-account slots. Keeps raw report IDs server-side, caches list results briefly, guards
- * against stale invalidation races with a generation counter, and deduplicates concurrent refreshes.
+ * multi-account slots. Keeps raw report IDs server-side, tracks full-list TTL independently of
+ * single-account inspect patches, serializes snapshot commits so concurrent refreshes rebase onto
+ * the latest state, and isolates in-flight operations across `invalidate()` generations.
  */
 export function createUsageService(options: UsageServiceOptions): UsageService {
   const now = options.now ?? Date.now;
   let generation = 0;
+  let listExpires = 0;
   let reportIds = new Map<string, string>();
   let entryKeyById = new Map<string, string>();
   let rawEntries: ParsedUsageEntry[] | null = null;
-  let pending: Promise<Reading[]> | undefined;
-  let expires = 0;
-  const inFlightRefresh = new Map<string, Promise<Reading[]>>();
+  let cachedReadings: Reading[] | null = null;
+  let pendingList: { gen: number; promise: Promise<Reading[]> } | undefined;
+  let inFlightRefresh = new Map<string, Promise<Reading[]>>();
+  let commitTail: Promise<unknown> = Promise.resolve();
 
-  async function reconcileSnapshot(
-    entries: ParsedUsageEntry[],
-    gen: number,
-  ): Promise<{ readings: Reading[]; reportIds: Map<string, string> }> {
-    const slots = await options.resolveSlots();
-    const reconciled = reconcileUsageEntries(entries, slots);
-    if (generation === gen) {
-      rawEntries = entries;
-      reportIds = reconciled.reportIds;
-      entryKeyById = reconciled.entryKeyById;
-    }
-    return reconciled;
+  function enqueueCommit<T>(fn: () => Promise<T>): Promise<T> {
+    const next = commitTail.then(fn, fn);
+    commitTail = next.catch(() => {});
+    return next;
   }
 
   async function readReports(refreshAll: boolean, gen: number): Promise<Reading[]> {
@@ -78,96 +73,104 @@ export function createUsageService(options: UsageServiceOptions): UsageService {
     const timeout = refreshAll ? REFRESH_ALL_TIMEOUT_MS : LIST_TIMEOUT_MS;
     const stdout = await options.run(args, timeout);
     const parsed = parseUsageList(JSON.parse(stdout));
-    const { readings } = await reconcileSnapshot(parsed, gen);
-    return readings;
-  }
-
-  function seedCache(readings: Reading[], gen: number) {
-    if (generation !== gen) return;
-    expires = now() + CACHE_TTL_MS;
-    pending = Promise.resolve(readings);
+    return enqueueCommit(async () => {
+      const slots = await options.resolveSlots();
+      const reconciled = reconcileUsageEntries(parsed, slots);
+      if (generation === gen) {
+        rawEntries = parsed;
+        reportIds = reconciled.reportIds;
+        entryKeyById = reconciled.entryKeyById;
+        cachedReadings = reconciled.readings;
+        listExpires = now() + CACHE_TTL_MS;
+      }
+      return reconciled.readings;
+    });
   }
 
   function invalidate() {
     generation += 1;
-    expires = 0;
-    pending = undefined;
+    listExpires = 0;
+    pendingList = undefined;
     reportIds = new Map();
     entryKeyById = new Map();
     rawEntries = null;
+    cachedReadings = null;
+    inFlightRefresh = new Map();
   }
 
   return {
     list() {
-      if (!pending || now() >= expires) {
-        const gen = generation;
-        expires = now() + CACHE_TTL_MS;
-        const promise = readReports(false, gen).catch((err: unknown) => {
-          if (pending === promise) {
-            expires = 0;
-            pending = undefined;
-          }
+      if (cachedReadings && now() < listExpires) return Promise.resolve(cachedReadings);
+      if (pendingList && pendingList.gen === generation) return pendingList.promise;
+      const gen = generation;
+      const entry: { gen: number; promise: Promise<Reading[]> } = {
+        gen,
+        promise: Promise.resolve([]),
+      };
+      entry.promise = readReports(false, gen)
+        .catch((err: unknown) => {
           throw new Error(cliErrorMessage(err, "Cannot read Paseo usage reports."));
+        })
+        .finally(() => {
+          if (pendingList === entry) pendingList = undefined;
         });
-        pending = promise;
-      }
-      return pending;
+      pendingList = entry;
+      return entry.promise;
     },
 
     refresh(key) {
       const slot = key ?? "__all__";
-      const existing = inFlightRefresh.get(slot);
+      const refreshMap = inFlightRefresh;
+      const existing = refreshMap.get(slot);
       if (existing) return existing;
 
+      const gen = generation;
       const promise = (async () => {
-        const gen = generation;
         try {
-          if (!key) {
-            const readings = await readReports(true, gen);
-            seedCache(readings, gen);
-            return readings;
-          }
-          let reportId = now() < expires ? reportIds.get(key) : undefined;
+          if (!key) return await readReports(true, gen);
+
+          let reportId = now() < listExpires ? reportIds.get(key) : undefined;
           if (!reportId) {
-            const fresh = await readReports(false, gen);
-            seedCache(fresh, gen);
-            reportId = reportIds.get(key);
+            await readReports(false, gen);
+            reportId = generation === gen ? reportIds.get(key) : undefined;
           }
           if (!reportId) {
             throw new Error(ACCOUNT_UNAVAILABLE_ERROR);
           }
+
           const inspectStdout = await options.run(["usage", "inspect", reportId, "--refresh", "--json"], REFRESH_ONE_TIMEOUT_MS);
           let patchedEntry: ParsedUsageEntry | null = null;
           try {
             patchedEntry = parseUsageEntry(JSON.parse(inspectStdout));
           } catch {}
 
-          // Patch directly only when the cached snapshot is still fresh and un-invalidated.
-          // Replace any overlapping twin entries for the same slot so an unrefreshed duplicate
-          // cannot mask a fresh failure on `patchedEntry`.
-          if (patchedEntry && rawEntries && now() < expires && generation === gen) {
+          // Serialize and rebase onto the latest committed snapshot without extending `listExpires`.
+          const patchedReadings = await enqueueCommit(async (): Promise<Reading[] | null> => {
+            if (!patchedEntry || !rawEntries || now() >= listExpires || generation !== gen) return null;
             const retained = rawEntries.filter((entry) => entry.id !== patchedEntry.id && entryKeyById.get(entry.id) !== key);
             const nextEntries = [...retained, patchedEntry];
-            const reconciled = await reconcileSnapshot(nextEntries, gen);
-            if (reconciled.reportIds.has(key)) {
-              seedCache(reconciled.readings, gen);
-              return reconciled.readings;
-            }
-          }
+            const slots = await options.resolveSlots();
+            const reconciled = reconcileUsageEntries(nextEntries, slots);
+            if (generation !== gen || !reconciled.reportIds.has(key)) return null;
+            rawEntries = nextEntries;
+            reportIds = reconciled.reportIds;
+            entryKeyById = reconciled.entryKeyById;
+            cachedReadings = reconciled.readings;
+            return reconciled.readings;
+          });
+          if (patchedReadings) return patchedReadings;
 
-          const readings = await readReports(false, gen);
-          seedCache(readings, gen);
-          return readings;
+          return await readReports(false, gen);
         } catch (err) {
           if (err instanceof Error && err.message === ACCOUNT_UNAVAILABLE_ERROR) throw err;
-          invalidate();
+          if (generation === gen) invalidate();
           throw new Error(cliErrorMessage(err, key ? "Cannot refresh account usage." : "Cannot refresh Paseo usage reports."));
         } finally {
-          inFlightRefresh.delete(slot);
+          refreshMap.delete(slot);
         }
       })();
 
-      inFlightRefresh.set(slot, promise);
+      refreshMap.set(slot, promise);
       return promise;
     },
 

@@ -8,7 +8,7 @@ import {
   PROVIDERS,
   type Provider,
 } from "./accounts.ts";
-import { ordered, type Reading, type Selection, type UsagePinSettings } from "./usage.ts";
+import { ordered, type Reading, type Selection, type UsagePinSettings, usagePinSettings } from "./usage.ts";
 
 const MANAGED_KEY_PREFIX = "account:";
 
@@ -83,6 +83,15 @@ export function visibleUsage(
   };
 }
 
+/** All configured managed slot numbers per provider so unmanaged logins never collide with them. */
+export function managedSlotNumbers(settings: AccountSettings): Map<string, Set<number>> {
+  const result = new Map<string, Set<number>>();
+  for (const provider of PROVIDERS) {
+    result.set(provider, new Set(accountsOf(settings, provider).map((account) => Number(account.id))));
+  }
+  return result;
+}
+
 /** Removes a deleted managed account slot from saved pins and display order. */
 export function pruneManagedAccountPins(values: UsagePinSettings, provider: Provider, accountId: string): UsagePinSettings {
   const key = managedAccountKey(provider, accountId);
@@ -90,6 +99,59 @@ export function pruneManagedAccountPins(values: UsagePinSettings, provider: Prov
     pins: values.pins ? values.pins.filter((pin) => pin.key !== key) : null,
     order: values.order.filter((entry) => entry !== key),
   };
+}
+
+type PinReadResult = { status: "ready"; revision: string; values: unknown } | { status: "invalid"; revision: string; error: string };
+type PinWriteResult =
+  | { status: "saved"; revision: string; values: unknown }
+  | { status: "conflict"; error: string }
+  | { status: "invalid"; error: string };
+
+/**
+ * Reliably prunes a managed slot from host-scoped `pins` settings by reading the latest revision
+ * directly and retrying on revision conflicts from concurrent device edits.
+ */
+export async function pruneAccountPinsWithRetry({
+  provider,
+  accountId,
+  read,
+  write,
+  maxAttempts = 4,
+}: {
+  provider: Provider;
+  accountId: string;
+  read: () => Promise<PinReadResult>;
+  write: (input: { revision: string; values: UsagePinSettings }) => Promise<PinWriteResult>;
+  maxAttempts?: number;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const key = managedAccountKey(provider, accountId);
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let current: PinReadResult;
+    try {
+      current = await read();
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (current.status !== "ready") return { ok: false, error: current.error };
+    const parsed = usagePinSettings.schema.safeParse(current.values);
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid pin settings." };
+
+    const hasPin = Boolean(parsed.data.pins?.some((pin) => pin.key === key));
+    const hasOrder = parsed.data.order.includes(key);
+    if (!hasPin && !hasOrder) return { ok: true };
+
+    const next = pruneManagedAccountPins(parsed.data, provider, accountId);
+    let written: PinWriteResult;
+    try {
+      written = await write({ revision: current.revision, values: next });
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+    if (written.status === "saved") return { ok: true };
+    if (written.status === "invalid") return { ok: false, error: written.error };
+    // `status === "conflict"`: loop and re-read latest revision.
+  }
+  return { ok: false, error: "Sidebar pins changed concurrently; could not clear the removed account's pins." };
 }
 
 export interface ManagedOverviewSection {

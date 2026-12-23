@@ -65,11 +65,12 @@ function claimEmail(claims: Record<string, unknown> | null): string | null {
   return typeof direct === "string" && direct.length > 0 ? direct : null;
 }
 
-function claimAccountId(claims: Record<string, unknown> | null): string | null {
+function claimAccountId(claims: Record<string, unknown> | null, allowDirect: boolean): string | null {
   if (!claims) return null;
   const auth = claims["https://api.openai.com/auth"];
   const nested = auth && typeof auth === "object" ? (auth as Record<string, unknown>).chatgpt_account_id : null;
   if (typeof nested === "string" && nested.length > 0) return nested;
+  if (!allowDirect) return null;
   const direct = claims.chatgpt_account_id;
   return typeof direct === "string" && direct.length > 0 ? direct : null;
 }
@@ -123,19 +124,19 @@ export function codexHarness(home: string): AccountHarness {
     },
 
     async usageKeys(dir) {
-      const explicit = new Set<string>();
+      let primaryKey: string | null = null;
       const authPath = join(resolve(dir ?? primaryDir), "auth.json");
       try {
         const auth: unknown = JSON.parse(await readFile(authPath, "utf8"));
         const tokens = (auth as { tokens?: { account_id?: unknown; access_token?: unknown; id_token?: unknown } } | null)?.tokens;
-        if (typeof tokens?.account_id === "string" && tokens.account_id) explicit.add(tokens.account_id);
-        const accessId = claimAccountId(jwtClaims(tokens?.access_token));
-        if (accessId) explicit.add(accessId);
-        const idTokenId = claimAccountId(jwtClaims(tokens?.id_token));
-        if (idTokenId) explicit.add(idTokenId);
+        // Exact precedence chain matching Paseo's built-in Codex usage source (`accountIdentity`).
+        primaryKey =
+          (typeof tokens?.account_id === "string" && tokens.account_id ? tokens.account_id : null) ??
+          claimAccountId(jwtClaims(tokens?.access_token), true) ??
+          claimAccountId(jwtClaims(tokens?.id_token), false);
       } catch {}
       const fallback = [hashKey(JSON.stringify({ store: "codex", path: authPath }))];
-      return { explicit: [...explicit], fallback };
+      return { explicit: primaryKey ? [primaryKey] : [], fallback };
     },
 
     signInCommand: (dir) => (dir ? `env CODEX_HOME=${shellWord(dir)} codex login` : "codex login"),

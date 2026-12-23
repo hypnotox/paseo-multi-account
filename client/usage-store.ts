@@ -2,7 +2,7 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type AccountSettings, accountSettings, accountsOf, DEFAULT_SETTINGS, PROVIDERS } from "../shared/accounts";
-import { readingDisplayName, visibleUsage } from "../shared/reconcile";
+import { managedSlotNumbers, readingDisplayName, visibleUsage } from "../shared/reconcile";
 import {
   ACCOUNT_UNAVAILABLE_ERROR,
   arrange,
@@ -21,14 +21,13 @@ const registry = createUsageStoreRegistry();
 export type RefreshTarget = Pick<Reading, "key" | "provider" | "title" | "number" | "accountId">;
 
 function activeAccountSignature(settings: AccountSettings, enabled: ReadonlyMap<string, boolean> | null): string {
-  const managed = PROVIDERS.map(
+  return PROVIDERS.map(
     (provider) =>
       `${provider}:${enabled?.get(provider) === false ? 0 : 1}:${accountsOf(settings, provider)
         .filter((a) => !a.disabled)
         .map((a) => `${a.id}@${a.dir ?? ""}`)
         .join(",")}`,
   ).join("|");
-  return managed;
 }
 
 /**
@@ -63,8 +62,9 @@ export function useHostUsage(hostId: string) {
 
 /**
  * Full usage + account + pin + provider-visibility hook shared by the sidebar summary and the
- * unified Accounts screen. Immediately polls when enabled managed accounts change so re-enabled
- * or newly added accounts do not linger Offline until the next 60s tick.
+ * unified Accounts screen. Immediately polls (or queues a follow-up poll) when enabled managed
+ * accounts change, reserves all configured managed slot numbers, and marks readings stale if a
+ * background poll fails while preserving last-known percentages.
  */
 export function useUsage(hostId: string) {
   const hostUsage = useHostUsage(hostId);
@@ -87,11 +87,13 @@ export function useUsage(hostId: string) {
   }, [hostId, signature]);
 
   const savedPins = pinConfig.status === "ready" ? pinConfig.values.pins : null;
-  const rows = arrange(hostUsage.reports ?? [], savedPins);
+  const baseReports = hostUsage.reports ?? [];
+  const annotatedReports = hostUsage.failed ? baseReports.map((r) => ({ ...r, stale: true })) : baseReports;
+  const rows = arrange(annotatedReports, savedPins, managedSlotNumbers(accounts));
   const allPins = savedPins ?? defaultPins(rows);
   const order = pinConfig.status === "ready" ? pinConfig.values.order : [];
   const loading = providerState.enabled === null || (hostUsage.reports === null && !hostUsage.failed);
-  const usageError = hostUsage.failed && hostUsage.reports === null ? (hostUsage.errorMessage ?? "Usage unavailable") : null;
+  const usageError = hostUsage.failed ? (hostUsage.errorMessage ?? "Usage unavailable") : null;
   const configError =
     pinConfig.status === "invalid" || pinConfig.status === "error" ? "Cannot load shared pins" : (pinConfig.saveError ?? null);
 

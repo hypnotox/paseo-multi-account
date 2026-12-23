@@ -1,4 +1,5 @@
-import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { settingsRpc } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -24,9 +25,11 @@ import {
   updateAccount,
   willReenablePrimaryOnRemove,
 } from "../shared/accounts";
-import { pruneManagedAccountPins } from "../shared/reconcile";
+import { pruneAccountPinsWithRetry } from "../shared/reconcile";
 import { usagePinSettings } from "../shared/usage";
 import { Button, Checkbox, TextField, type Theme, ToggleSwitch } from "./ui";
+
+const pinSettingsRpc = settingsRpc(usagePinSettings.id);
 
 /** Saves the provider's next settings object; resolves to why it could not, or null. */
 export type SaveProvider = (next: ProviderSettingsInput) => Promise<string | null>;
@@ -101,6 +104,8 @@ interface AddAccountDialogProps {
 
 /** The label and directory of the provider's next account. */
 export function AddAccountDialog({ theme, provider, settings, saving, save, onClose }: AddAccountDialogProps) {
+  const readPins = useRpc(pinSettingsRpc.read);
+  const writePins = useRpc(pinSettingsRpc.write);
   const proposal = newAccount(settings, provider);
   const [label, setLabel] = useState("");
   const [dir, setDir] = useState(proposal.dir);
@@ -110,7 +115,20 @@ export function AddAccountDialog({ theme, provider, settings, saving, save, onCl
     const trimmed = label.trim();
     const account: AddedAccount = { ...proposal, ...(trimmed ? { label: trimmed } : {}), dir: dir.trim() };
     save(addAccount(settings, provider, account)).then(
-      (message) => (message === null ? onClose(account) : setError(message)),
+      async (message) => {
+        if (message !== null) {
+          setError(message);
+          return;
+        }
+        // Clear any leftover pin/order entry for a recycled account number before showing the new slot.
+        await pruneAccountPinsWithRetry({
+          provider,
+          accountId: account.id,
+          read: () => readPins({}),
+          write: (input) => writePins(input),
+        });
+        onClose(account);
+      },
       (err: unknown) => setError(errorText(err)),
     );
   };
@@ -185,7 +203,8 @@ export function EditAccountDialog({
   onClose,
 }: EditAccountDialogProps) {
   const cleanup = useRpc(cleanupAccountRpc);
-  const pinConfig = useSettings(usagePinSettings);
+  const readPins = useRpc(pinSettingsRpc.read);
+  const writePins = useRpc(pinSettingsRpc.write);
   const toast = useToast();
   const [label, setLabel] = useState(account.label ?? "");
   const [color, setColor] = useState(account.color);
@@ -236,9 +255,16 @@ export function EditAccountDialog({
         setError(saveError);
         return;
       }
-      if (pinConfig.status === "ready") {
-        const nextPins = pruneManagedAccountPins(pinConfig.values, provider, account.id);
-        await pinConfig.save(nextPins, pinConfig.revision).catch(() => {});
+      const pinCleanup = await pruneAccountPinsWithRetry({
+        provider,
+        accountId: account.id,
+        read: () => readPins({}),
+        write: (input) => writePins(input),
+      });
+      if (!pinCleanup.ok) {
+        toast.show(`${accountName(account)} removed, but its sidebar pins could not be cleared: ${pinCleanup.error}`, {
+          variant: "warning",
+        });
       }
       if (deleteDirectory && !blocked && account.dir !== null) {
         try {

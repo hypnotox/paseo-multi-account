@@ -1,3 +1,4 @@
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -135,7 +136,7 @@ describe("the Claude usage source", () => {
     expect(await listed()).toEqual([two(), three()].sort());
   });
 
-  it("tracks discovered keys per directory, replaces them on subsequent discovery, and prunes dropped directories", async () => {
+  it("tracks discovered keys per directory and prunes dropped directories", async () => {
     const { listed, discoveredKeysFor, prune } = claudeSource();
     await listed();
     const initialTwo = discoveredKeysFor("claude", two());
@@ -236,5 +237,34 @@ describe("the Codex usage source", () => {
     prune({ codex: new Set([codexThree()]) });
 
     expect(await listed()).toEqual([codexTwo(), codexThree()].sort());
+  });
+
+  it("replaces discovered Codex keys on login change, clears on sign-out, and ignores delayed discovery after prune", async () => {
+    const { clock, listing, listed, discoveredKeysFor, prune } = codexSource();
+    const token = `eyJ0eXAiOiJKV1QifQ.${Buffer.from(JSON.stringify({ email: "two@example.com" })).toString("base64url")}.sig`;
+
+    // 1. Initial discovery records account_id "acct-old".
+    writeFileSync(join(codexTwo(), "auth.json"), JSON.stringify({ tokens: { account_id: "acct-old", access_token: token } }));
+    await listed();
+    expect(discoveredKeysFor("codex", codexTwo())).toEqual(["acct-old"]);
+
+    // 2. Re-login in the same directory replaces "acct-old" with "acct-new" (no stale key accumulation).
+    writeFileSync(join(codexTwo(), "auth.json"), JSON.stringify({ tokens: { account_id: "acct-new", access_token: token } }));
+    await listed();
+    expect(discoveredKeysFor("codex", codexTwo())).toEqual(["acct-new"]);
+
+    // 3. Sign-out (empty discovery for codexTwo) clears its recorded keys.
+    rmSync(join(codexTwo(), "auth.json"));
+    await listed();
+    expect(discoveredKeysFor("codex", codexTwo())).toEqual([]);
+
+    // 4. Delayed discovery completing AFTER prune() must not repopulate the pruned directory.
+    writeFileSync(join(codexTwo(), "auth.json"), JSON.stringify({ tokens: { account_id: "acct-late", access_token: token } }));
+    const pending = listing();
+    await setImmediate();
+    prune({ codex: new Set([codexThree()]) });
+    clock.advance(SETTLE_MS);
+    await pending;
+    expect(discoveredKeysFor("codex", codexTwo())).toEqual([]);
   });
 });

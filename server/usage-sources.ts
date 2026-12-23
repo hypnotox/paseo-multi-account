@@ -110,7 +110,10 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
     antigravity: new Map(),
     codex: new Map(),
   };
-  const recordDiscovered = (provider: Provider, dir: string, accounts: readonly UsageAccount[]) => {
+  /** Monotonic prune epoch per provider so a delayed `discover()` cannot repopulate a pruned directory. */
+  const pruneEpoch: Record<Provider, number> = { claude: 0, antigravity: 0, codex: 0 };
+  const recordDiscovered = (provider: Provider, dir: string, accounts: readonly UsageAccount[], epoch: number) => {
+    if (pruneEpoch[provider] !== epoch) return;
     const resolved = resolve(dir);
     if (!accounts.length) {
       discoveredByDir[provider].delete(resolved);
@@ -120,6 +123,7 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
   };
   const pruneDiscovered = (provider: Provider, keepDirs: ReadonlySet<string> | undefined) => {
     if (!keepDirs) return;
+    pruneEpoch[provider] += 1;
     const resolvedKeep = new Set([...keepDirs].map((dir) => resolve(dir)));
     for (const dir of discoveredByDir[provider].keys()) {
       if (!resolvedKeep.has(dir)) discoveredByDir[provider].delete(dir);
@@ -140,13 +144,14 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
         if (scope.provider === "claude" && scope.env.CLAUDE_CONFIG_DIR) claudeHidden.record(scope.env.CLAUDE_CONFIG_DIR);
         return [];
       }
+      const epoch = pruneEpoch.claude;
       const dirs = await claudeHidden.visible(() => options.addedDirs("claude"));
       const found = await Promise.all(
         dirs.map(async (dir) => {
           const accounts = (
             await discoverClaude({ kind: "global" }, { env: { ...process.env, CLAUDE_CONFIG_DIR: dir }, home: options.home })
           ).filter((account) => account.harness === "Claude");
-          recordDiscovered("claude", dir, accounts);
+          recordDiscovered("claude", dir, accounts, epoch);
           return accounts;
         }),
       );
@@ -169,6 +174,7 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
         if (scope.provider === "codex" && scope.env.CODEX_HOME) codexHidden.record(scope.env.CODEX_HOME);
         return [];
       }
+      const epoch = pruneEpoch.codex;
       const dirs = await codexHidden.visible(() => options.addedDirs("codex"));
       const baseEnv = definedEnv(process.env);
       const found = await Promise.all(
@@ -176,7 +182,7 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
           const accounts = (
             await discoverCodex({ kind: "session", provider: "codex", env: { ...baseEnv, HOME: options.home, CODEX_HOME: dir } })
           ).filter((account) => account.harness === "Codex");
-          recordDiscovered("codex", dir, accounts);
+          recordDiscovered("codex", dir, accounts, epoch);
           return accounts;
         }),
       );
@@ -196,6 +202,7 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
     providers: ["antigravity"],
     discover: async (scope): Promise<UsageAccount[]> => {
       if (scope.kind !== "global") return [];
+      const epoch = pruneEpoch.antigravity;
       const found = await Promise.all(
         (await options.addedDirs("antigravity")).map(async (dir) => {
           const email = await options.antigravityEmail(dir);
@@ -207,7 +214,7 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
             provider: "antigravity",
             ...(email ? { label: email } : {}),
           }));
-          recordDiscovered("antigravity", dir, mapped);
+          recordDiscovered("antigravity", dir, mapped, epoch);
           return mapped;
         }),
       );

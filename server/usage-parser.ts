@@ -100,31 +100,29 @@ export interface ParsedUsageEntry {
   readonly metrics: readonly ReadingMetric[];
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Strips report IDs, login identifiers, emails, and filesystem paths from surfaced error details. */
-export function sanitizeStatusDetail(raw: string, entryId: string, login: string): string {
-  let text = raw;
-  if (entryId) text = text.split(entryId).join("");
-  if (login && login.length >= 3) {
-    text = text.replace(new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(login)}(?![A-Za-z0-9])`, "g"), "");
+/**
+ * Classifies arbitrary provider error strings into a small allowlist of safe category labels so
+ * tokens, URL query parameters, authorization headers, emails and local paths can never cross the
+ * RPC boundary.
+ */
+export function classifyErrorDetail(raw: string, retryAt?: string | null): string {
+  if (retryAt || /rate\s*limit|too\s+many\s+requests|\b429\b/i.test(raw)) return "Rate limited";
+  if (/timed?\s*out|\bETIMEDOUT\b|\bAbortError\b/i.test(raw)) return "Request timed out";
+  if (/\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET|ENETUNREACH)\b|network|fetch\s+failed|offline|socket/i.test(raw)) {
+    return "Network error";
   }
-  text = text
-    .replace(/\b[^\s@]+@[^\s@]+\.[^\s@]+\b/g, "")
-    .replace(/(^|[\s(['"])(?:~|\/[A-Za-z0-9._-]+)(?:\/[^\s:,'")\]}]*)+/g, "$1")
-    .replace(/[A-Za-z]:\\[^\s:,'")\]}]*/g, "")
-    .replace(/\(\s*\)/g, "")
-    .replace(/\b(?:for|at)\s+(?=(?:for|at)\b|$)/gi, "")
-    .replace(/\s+/g, " ")
-    .replace(/[\s,.:;-]+$/, "")
-    .trim();
-  if (!text) return "Refresh failed";
-  return text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text;
+  const authCode = /\b(401|403)\b/.exec(raw)?.[1];
+  if (authCode || /\bunauthorized\b|\bforbidden\b/i.test(raw)) {
+    return authCode ? `Auth rejected (${authCode})` : "Auth rejected";
+  }
+  const serverCode = /\b(5\d\d)\b/.exec(raw)?.[1];
+  if (serverCode) return `Service error (${serverCode})`;
+  const clientCode = /\b(4\d\d)\b/.exec(raw)?.[1];
+  if (clientCode) return `Request failed (${clientCode})`;
+  return "Refresh failed";
 }
 
-function classifyStatus(report: CliReport, entryId: string, login: string): { status: ReadingStatus; detail: string | null } {
+function classifyStatus(report: CliReport): { status: ReadingStatus; detail: string | null } {
   if (report.status === "available") return { status: "available", detail: null };
   if (report.status === "not_fetched") return { status: "not_fetched", detail: null };
   if (report.status === "unavailable") {
@@ -139,10 +137,7 @@ function classifyStatus(report: CliReport, entryId: string, login: string): { st
     if (problem.kind === "no_quota") return { status: "unavailable", detail: "No quota data" };
     return { status: "unavailable", detail: "Unavailable" };
   }
-  if (report.retryAt || /rate\s*limit/i.test(report.error)) {
-    return { status: "error", detail: "Rate limited" };
-  }
-  return { status: "error", detail: sanitizeStatusDetail(report.error, entryId, login) };
+  return { status: "error", detail: classifyErrorDetail(report.error, report.retryAt) };
 }
 
 /**
@@ -200,7 +195,7 @@ function mapEntry(entry: CliUsageEntry): ParsedUsageEntry | null {
     });
   }
 
-  const { status, detail } = classifyStatus(entry.report, entry.id, loginKey);
+  const { status, detail } = classifyStatus(entry.report);
   const planLabel = data?.planLabel?.trim() || null;
   const syncedAt =
     entry.report.status === "available" ? (entry.successfulAt ?? entry.fetchedAt) : (entry.lastSuccessful?.fetchedAt ?? null);

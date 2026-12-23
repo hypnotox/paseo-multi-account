@@ -157,8 +157,9 @@ export default function contribute(server: PluginServerContext) {
             const discovered = dir ? usageSources.discoveredKeysFor(provider, resolvedDir) : [];
             const fallbackKeys = new Set<string>(localKeys.fallback);
             const explicitKeys = new Set<string>(localKeys.explicit);
+            const discoveredKeys = new Set<string>();
             for (const key of discovered) {
-              if (!fallbackKeys.has(key)) explicitKeys.add(key);
+              if (!fallbackKeys.has(key) && !explicitKeys.has(key)) discoveredKeys.add(key);
             }
             return {
               provider,
@@ -167,6 +168,7 @@ export default function contribute(server: PluginServerContext) {
               disabled: account.disabled,
               email,
               explicitKeys,
+              discoveredKeys,
               fallbackKeys,
             };
           }),

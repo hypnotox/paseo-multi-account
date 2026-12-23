@@ -28,7 +28,7 @@ Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop
 Account 1 of each provider is the login the harness already has: `~/.claude` for Claude, `~/.gemini` for Antigravity, `~/.codex` for Codex. Every further account gets a directory of its own.
 
 1. Open **Accounts** from the sidebar footer on desktop (or under **Plugins** near the top on a phone), or *Open accounts* in the Command Center. Under the provider, press **Add account**, optionally type a **Label**, check the **Directory** (by default a sibling such as `~/.claude2`), and press **Add account 2**. The plugin creates the directory and links it to account 1.
-2. The new account's card shows a sign-in notice with a command. Copy it, run it in a terminal on the host, and sign in with the other login. The plugin never reads or copies credentials.
+2. The new account's card shows a sign-in notice with a command. Copy it, run it in a terminal on the host, and sign in with the other login. Credentials stay local to the daemon host: they are never mirrored, stored in plugin settings, or returned to clients (Codex `auth.json` claims are decoded locally for email/account identity, and Paseo's vendored usage sources use local credentials on the host to fetch quota).
 3. Press the card's refresh button or **Refresh all**. The card now shows the account's email and usage.
 
 On the same page, **Make default** on a card sets the provider's default account, **Copy start** and **Copy login** copy the terminal commands to launch or sign in any non-conflicting account (including account 1, so you can re-login an account slot without replacing it), and **Edit** sets an account's label, colour and **Enabled** state or removes an added account.

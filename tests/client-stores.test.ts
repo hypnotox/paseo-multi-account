@@ -8,8 +8,8 @@ function sampleReading(key: string, value: string): Reading {
     key,
     provider: "codex",
     title: "Codex",
-    number: 1,
-    accountId: "1",
+    number: key.endsWith(":2") ? 2 : 1,
+    accountId: key.endsWith(":2") ? "2" : "1",
     syncedAt: "2026-12-23T12:00:00.000Z",
     stale: false,
     status: "available",
@@ -22,10 +22,12 @@ function sampleReading(key: string, value: string): Reading {
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
     resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 describe("watchProviders", () => {
@@ -50,14 +52,12 @@ describe("watchProviders", () => {
     );
 
     expect(update).toBeDefined();
-    // Compact snapshot arrives before initial snapshot resolves -> wins over stale initial snapshot.
     update?.({ entries: [], compactSnapshot: { entries: [{ provider: "claude", enabled: false }] } });
     first.resolve({ entries: [{ provider: "claude", enabled: true }] });
     await first.promise;
     await Promise.resolve();
     expect(seen).toEqual([false]);
 
-    // Hash-only update triggers a fresh snapshot fetch.
     update?.({ entries: [], snapshotHash: "hash-2" });
     expect(requests).toBe(2);
     second.resolve({ entries: [{ provider: "claude", enabled: true }] });
@@ -65,7 +65,6 @@ describe("watchProviders", () => {
     await Promise.resolve();
     expect(seen).toEqual([false, true]);
 
-    // Local patch applies immediately and advances version so older snapshots cannot undo it.
     watcher.applyLocal("claude", false);
     expect(seen).toEqual([false, true, false]);
 
@@ -100,32 +99,30 @@ describe("createUsageStoreRegistry", () => {
       expect(store.getSnapshot().reports?.[0]?.metrics[0]?.value).toBe("10%");
       expect(vi.getTimerCount()).toBe(1);
 
-      // Unsubscribe -> timer must be completely cleared (zero background polling when collapsed!).
       unsubA();
       releaseHandlesA();
       expect(vi.getTimerCount()).toBe(0);
 
-      // Remount within TTL -> reuses fresh cached snapshot without an immediate redundant read.
+      // Single-account refresh at t+50s must NOT reset full-list freshness timestamp; remounting at t+65s still re-polls.
       nowMs += 10_000;
       const tokenB = Symbol("b");
       const releaseHandlesB = store.registerHandles(tokenB, { read, refresh });
       const unsubB = store.subscribe(() => {});
       await Promise.resolve();
       expect(read).toHaveBeenCalledTimes(1);
-      expect(vi.getTimerCount()).toBe(1);
+      nowMs += 40_000;
+      await store.refreshAccount("account:codex:1");
       unsubB();
       releaseHandlesB();
       expect(vi.getTimerCount()).toBe(0);
 
-      // Remount after being collapsed for 2 hours -> polls immediately!
-      nowMs += 2 * 60 * 60_000;
+      nowMs += 15_000; // 65s since last full poll -> must re-poll immediately on remount!
       const tokenC = Symbol("c");
       const releaseHandlesC = store.registerHandles(tokenC, { read, refresh });
       const unsubC = store.subscribe(() => {});
       await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
       expect(store.getSnapshot().reports?.[0]?.metrics[0]?.value).toBe("20%");
 
-      // Interval tick polls again after 60s.
       nowMs += 60_000;
       await vi.advanceTimersByTimeAsync(60_000);
       expect(read).toHaveBeenCalledTimes(3);
@@ -138,26 +135,72 @@ describe("createUsageStoreRegistry", () => {
     }
   });
 
-  it("prevents an older in-flight poll from overwriting a newer refresh result", async () => {
+  it("rebases concurrent single-account refreshes completing out of order and ignores stale in-flight polls", async () => {
     const slowPoll = deferred<Reading[]>();
+    const refADef = deferred<Reading[]>();
+    const refBDef = deferred<Reading[]>();
     const registry = createUsageStoreRegistry({ pollIntervalMs: 60_000 });
     const store = registry.get("host-1");
 
     const release = store.registerHandles(Symbol("h"), {
       read: () => slowPoll.promise,
-      refresh: async () => [sampleReading("account:codex:1", "95%")],
+      refresh: ({ key }) => (key === "account:codex:1" ? refADef.promise : refBDef.promise),
     });
     const unsub = store.subscribe(() => {});
 
-    // Trigger refresh while initial poll is still in flight.
-    await store.refreshAccount("account:codex:1");
-    expect(store.getSnapshot().reports?.[0]?.metrics[0]?.value).toBe("95%");
+    // Start both A and B while initial poll is in flight.
+    const pA = store.refreshAccount("account:codex:1");
+    const pB = store.refreshAccount("account:codex:2");
 
-    // Slow initial poll now resolves with older data -> must be ignored!
-    slowPoll.resolve([sampleReading("account:codex:1", "10%")]);
+    // B arrives first with [A:0%, B:20%], then A arrives with [A:10%, B:0%].
+    refBDef.resolve([sampleReading("account:codex:1", "0%"), sampleReading("account:codex:2", "20%")]);
+    await pB;
+    refADef.resolve([sampleReading("account:codex:1", "10%"), sampleReading("account:codex:2", "0%")]);
+    await pA;
+
+    const finalReports = store.getSnapshot().reports;
+    expect(finalReports?.find((r) => r.key === "account:codex:1")?.metrics[0]?.value).toBe("10%");
+    expect(finalReports?.find((r) => r.key === "account:codex:2")?.metrics[0]?.value).toBe("20%");
+
+    // Slow initial poll resolving afterward must be ignored!
+    slowPoll.resolve([sampleReading("account:codex:1", "1%")]);
     await slowPoll.promise;
     await Promise.resolve();
-    expect(store.getSnapshot().reports?.[0]?.metrics[0]?.value).toBe("95%");
+    expect(store.getSnapshot().reports?.find((r) => r.key === "account:codex:1")?.metrics[0]?.value).toBe("10%");
+
+    unsub();
+    release();
+  });
+
+  it("queues a follow-up poll when pollNow() fires mid-poll and surfaces background poll failures without losing last readings", async () => {
+    const firstPoll = deferred<Reading[]>();
+    let call = 0;
+    const registry = createUsageStoreRegistry({ pollIntervalMs: 60_000 });
+    const store = registry.get("host-1");
+
+    const release = store.registerHandles(Symbol("h"), {
+      read: async () => {
+        call += 1;
+        if (call === 1) return firstPoll.promise;
+        if (call === 2) return [sampleReading("account:codex:1", "55%")];
+        throw new Error("CLI offline");
+      },
+      refresh: async () => [],
+    });
+    const unsub = store.subscribe(() => {});
+
+    // Settings change triggers pollNow() while firstPoll is still in flight -> must queue call #2!
+    store.pollNow();
+    firstPoll.resolve([sampleReading("account:codex:1", "10%")]);
+    await vi.waitFor(() => expect(call).toBe(2));
+    expect(store.getSnapshot().reports?.[0]?.metrics[0]?.value).toBe("55%");
+    expect(store.getSnapshot().failed).toBe(false);
+
+    // Subsequent poll fails -> keeps last-known 55% readings AND flags failed=true with errorMessage!
+    store.pollNow();
+    await vi.waitFor(() => expect(store.getSnapshot().failed).toBe(true));
+    expect(store.getSnapshot().reports?.[0]?.metrics[0]?.value).toBe("55%");
+    expect(store.getSnapshot().errorMessage).toBe("CLI offline");
 
     unsub();
     release();
