@@ -60,6 +60,7 @@ export function AccountsScreen({ theme, host, layout, params }: PluginScreenProp
     accountConfig,
     accounts,
     providerState,
+    overviewRows,
     rows,
     pins,
     allPins,
@@ -102,9 +103,10 @@ export function AccountsScreen({ theme, host, layout, params }: PluginScreenProp
 
   const sections = buildOverviewSections({
     settings: accounts,
-    readings: rows,
+    readings: overviewRows,
     order,
     providerEnabled: providerState.enabled,
+    providerLabels: providerState.labels,
   });
 
   const missing = groups(rows, pins)
@@ -205,7 +207,17 @@ export function AccountsScreen({ theme, host, layout, params }: PluginScreenProp
             sections={sections}
             settings={accounts}
             toggling={providerState.toggling}
-            setProviderEnabled={providerState.setEnabled}
+            setProviderEnabled={async (section, value) => {
+              const harness = section.kind === "managed" ? section.provider : section.harness;
+              if (harness) return providerState.setEnabled(harness, value);
+              if (!accountsReady) return "The settings are not loaded.";
+              const hidden = new Set(accounts.hiddenSources);
+              if (value) hidden.delete(section.provider);
+              else hidden.add(section.provider);
+              return (await accountConfig.save({ ...accounts, hiddenSources: [...hidden] }, accountConfig.revision))
+                ? null
+                : "Could not save visibility.";
+            }}
             ready={accountsReady}
             saving={accountConfig.saving}
             saveProvider={saveProvider}

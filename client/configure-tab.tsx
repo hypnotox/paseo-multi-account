@@ -1,8 +1,8 @@
 import { Icon, ProviderIcon } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { type AccountSettings, accountColor } from "../shared/accounts";
-import { readingDisplayName, resolveReadingAccount } from "../shared/reconcile";
+import type { AccountSettings } from "../shared/accounts";
+import { readingColor, readingDisplayName, resolveReadingAccount } from "../shared/reconcile";
 import { chipLabel, choicesFor, fullName, type PinnedMetric, type Reading, type Selection } from "../shared/usage";
 import { type Colors, usageToneColor, useHighlight } from "./ui";
 
@@ -165,7 +165,7 @@ function ConfigureCard({
 }) {
   const bound = resolveReadingAccount(row, accountSettings);
   const displayName = readingDisplayName(row, accountSettings);
-  const dotColor = bound ? accountColor(bound) : null;
+  const dotColor = readingColor(row, accountSettings);
   const choices = choicesFor(row, selected);
   const summary = selected.length ? `${selected.length} pinned` : "Hidden";
   const controls = (

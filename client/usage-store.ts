@@ -104,6 +104,7 @@ export function useUsage(hostId: string) {
     accountConfig,
     accounts,
     providerState,
+    overviewRows: rows,
     rows: visible.rows,
     pins: visible.pins,
     allPins,

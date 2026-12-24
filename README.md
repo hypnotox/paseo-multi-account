@@ -49,6 +49,12 @@ An account shows as its number, such as **Account 2**, unless you give it a labe
 
 A provider shows no chip or pill when only account 1 is enabled and no running session is on another account. When the single enabled account is an added account, or a running session sits on a disabled account, the chip or pill stays visible so you can see which login it uses.
 
+### Harness settings
+
+The **Accounts** tab lists every harness Paseo reports, including those without usage data. Disabled harnesses stay at the bottom so you can turn them back on. The OpenCode Go switch controls OpenCode in Paseo. For a usage source with no matching harness, the switch only hides or shows its usage in this plugin.
+
+- **Palette:** choose a harness colour for the heading and accounts that inherit it. Existing saved colours stay in place. Choose **Edit → Use harness colour** on an account to make it follow the harness. New accounts inherit a configured harness colour; otherwise the plugin suggests a distinct colour.
+
 Antigravity refresh stays manual. Each `/usage` call contacts Google, and Paseo documents that the CLI maintainers request user-initiated checks.
 
 ### Antigravity subagents on added accounts

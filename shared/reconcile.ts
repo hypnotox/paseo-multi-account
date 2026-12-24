@@ -3,6 +3,8 @@ import {
   type AccountSettings,
   accountName,
   accountsOf,
+  COLORS,
+  type ColorName,
   isAccountProvider,
   PROVIDER_LABEL,
   PROVIDERS,
@@ -30,8 +32,22 @@ export function parseManagedAccountKey(key: string): { provider: Provider; accou
 }
 
 /** Maps a usage source provider id to the Paseo provider key checked for enablement. */
-function paseoProviderId(usageProvider: string): string {
+export function paseoProviderId(usageProvider: string): string {
   return usageProvider === "opencode-go" ? "opencode" : usageProvider;
+}
+
+export function harnessColor(settings: AccountSettings, source: string): ColorName | undefined {
+  const id = paseoProviderId(source);
+  return Object.hasOwn(settings.colors, id) ? settings.colors[id] : undefined;
+}
+
+export function readingColor(item: Pick<Reading, "key" | "provider" | "accountId">, settings: AccountSettings): string | null {
+  const color = resolveReadingAccount(item, settings)?.color ?? harnessColor(settings, item.provider);
+  return color ? COLORS[color].hex : null;
+}
+
+function isSourceEnabled(source: string, enabled: ReadonlyMap<string, boolean>, settings: AccountSettings): boolean {
+  return enabled.get(paseoProviderId(source)) ?? !settings.hiddenSources.includes(source);
 }
 
 /** Looks up the configured `Account` bound to a reading (or pin) so labels and colours stay live. */
@@ -76,7 +92,7 @@ export function visibleUsage(
   accountSettings: AccountSettings,
 ): { rows: Reading[]; pins: Selection[] } {
   const visible = (item: Pick<Selection, "key" | "provider">) =>
-    enabledProviders.get(paseoProviderId(item.provider)) !== false && isActiveManagedSlot(item.key, accountSettings);
+    isSourceEnabled(item.provider, enabledProviders, accountSettings) && isActiveManagedSlot(item.key, accountSettings);
   return {
     rows: rows.filter(visible),
     pins: pins.filter(visible),
@@ -168,11 +184,13 @@ export interface ManagedOverviewSection {
   readonly extraReadings: readonly Reading[];
 }
 
-export interface UnmanagedOverviewSection {
+interface UnmanagedOverviewSection {
   readonly kind: "unmanaged";
   readonly provider: string;
   readonly title: string;
-  readonly enabled: true;
+  /** Null for standalone usage sources with no Paseo provider switch. */
+  readonly harness: string | null;
+  readonly enabled: boolean | null;
   readonly readings: readonly Reading[];
 }
 
@@ -194,26 +212,28 @@ function earliestOrderIndex(keys: readonly string[], order: readonly string[]): 
  *   `PROVIDERS` order before unpositioned unmanaged providers).
  * - Inside a managed provider, configured accounts follow Configure's `order` with unpositioned
  *   accounts appended in `accountsOf` order, followed by any unmatched readings (`accountId === null`).
- * - Disabled managed providers appear as collapsed rows at the bottom in `PROVIDERS` order.
+ * - Harnesses without readings follow the cards, then disabled harnesses and hidden sources.
  */
 export function buildOverviewSections({
   settings,
   readings,
   order,
   providerEnabled,
+  providerLabels,
 }: {
   settings: AccountSettings;
   readings: readonly Reading[];
   order: readonly string[];
   providerEnabled: ReadonlyMap<string, boolean> | null;
+  providerLabels?: ReadonlyMap<string, string>;
 }): OverviewSection[] {
   const active: { rank: number; managedIndex: number; section: OverviewSection }[] = [];
-  const disabledManaged: ManagedOverviewSection[] = [];
+  const disabled: OverviewSection[] = [];
 
   for (const [i, provider] of PROVIDERS.entries()) {
     const enabled = providerEnabled === null ? null : providerEnabled.get(provider) !== false;
     const configured = accountsOf(settings, provider);
-    const providerReadings = readings.filter((r) => r.provider === provider);
+    const providerReadings = readings.filter((r) => r.provider === provider && isActiveManagedSlot(r.key, settings));
     const readingByAccountId = new Map<string, Reading>();
     const extra: Reading[] = [];
 
@@ -247,7 +267,7 @@ export function buildOverviewSections({
     };
 
     if (enabled === false) {
-      disabledManaged.push(section);
+      disabled.push(section);
     } else {
       const sectionKeys = [...configured.map((a) => managedAccountKey(provider, a.id)), ...orderedExtra.map((r) => r.key)];
       active.push({
@@ -258,37 +278,46 @@ export function buildOverviewSections({
     }
   }
 
-  // Group unmanaged providers (not claude/antigravity/codex) that are enabled in Paseo.
+  // Keep the provider list independent of quota availability so a disabled harness can be re-enabled.
   const unmanagedGroups = new Map<string, Reading[]>();
   for (const r of readings) {
     if (isAccountProvider(r.provider)) continue;
-    if (providerEnabled && providerEnabled.get(paseoProviderId(r.provider)) === false) continue;
     const list = unmanagedGroups.get(r.provider);
     if (list) list.push(r);
     else unmanagedGroups.set(r.provider, [r]);
   }
 
+  const covered = new Set([...unmanagedGroups.keys()].map(paseoProviderId));
+  for (const id of providerEnabled?.keys() ?? []) {
+    if (!isAccountProvider(id) && !covered.has(id)) unmanagedGroups.set(id, []);
+  }
   for (const [provider, groupReadings] of unmanagedGroups) {
     const sorted = ordered(groupReadings, order);
     const first = sorted[0];
-    if (!first) continue;
+    const id = paseoProviderId(provider);
+    const section: UnmanagedOverviewSection = {
+      kind: "unmanaged",
+      provider,
+      harness: providerEnabled?.has(id) ? id : null,
+      title: first?.title ?? providerLabels?.get(id) ?? id,
+      enabled: providerEnabled === null ? null : isSourceEnabled(provider, providerEnabled, settings),
+      readings: sorted,
+    };
+    if (section.enabled === false) {
+      disabled.push(section);
+      continue;
+    }
     active.push({
       rank: earliestOrderIndex(
         sorted.map((r) => r.key),
         order,
       ),
-      managedIndex: PROVIDERS.length,
-      section: {
-        kind: "unmanaged",
-        provider,
-        title: first.title,
-        enabled: true,
-        readings: sorted,
-      },
+      managedIndex: first ? PROVIDERS.length : PROVIDERS.length + 1,
+      section,
     });
   }
 
   active.sort((a, b) => a.rank - b.rank || a.managedIndex - b.managedIndex || a.section.provider.localeCompare(b.section.provider));
 
-  return [...active.map((entry) => entry.section), ...disabledManaged];
+  return [...active.map((entry) => entry.section), ...disabled];
 }

@@ -1,6 +1,7 @@
 interface ProviderEntry {
   readonly provider: string;
   readonly enabled?: boolean | undefined;
+  readonly label?: string | undefined;
 }
 
 export interface ProviderSnapshot {
@@ -25,17 +26,25 @@ export interface ProviderWatcher {
  * snapshots or only a `snapshotHash` on change; this re-fetches `snapshot()` in that case while
  * guarding against out-of-order responses undoing newer events or local toggles.
  */
-export function watchProviders(providers: ProviderSource, publish: (state: ReadonlyMap<string, boolean>) => void): ProviderWatcher {
+export function watchProviders(
+  providers: ProviderSource,
+  publish: (state: ReadonlyMap<string, boolean>, labels: ReadonlyMap<string, string>) => void,
+): ProviderWatcher {
   let version = 0;
   let stopped = false;
   const enabled = new Map<string, boolean>();
+  const labels = new Map<string, string>();
+  const notify = () => publish(new Map(enabled), new Map(labels));
 
   function apply(snapshot: ProviderSnapshot) {
     if (stopped) return;
+    enabled.clear();
+    labels.clear();
     for (const entry of snapshot.compactSnapshot?.entries ?? snapshot.entries) {
       enabled.set(entry.provider, entry.enabled !== false);
+      if (entry.label) labels.set(entry.provider, entry.label);
     }
-    publish(new Map(enabled));
+    notify();
   }
 
   function read() {
@@ -45,7 +54,7 @@ export function watchProviders(providers: ProviderSource, publish: (state: Reado
         if (!stopped && request === version) apply(snapshot);
       },
       () => {
-        if (!stopped && request === version) publish(new Map(enabled));
+        if (!stopped && request === version) notify();
       },
     );
   }
@@ -66,7 +75,7 @@ export function watchProviders(providers: ProviderSource, publish: (state: Reado
       if (stopped) return;
       version += 1;
       enabled.set(provider, value);
-      publish(new Map(enabled));
+      notify();
     },
     stop() {
       stopped = true;

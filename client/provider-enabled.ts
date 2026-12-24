@@ -1,12 +1,16 @@
 import { usePaseo } from "@getpaseo/plugin/client";
 import { useCallback, useState, useSyncExternalStore } from "react";
-import type { Provider } from "../shared/accounts";
 import { type ProviderSnapshot, type ProviderWatcher, watchProviders } from "./provider-watch";
 
 type Paseo = ReturnType<typeof usePaseo>;
 
+interface ProviderDirectory {
+  enabled: ReadonlyMap<string, boolean> | null;
+  labels: ReadonlyMap<string, string>;
+}
+
 interface SharedProviderStore {
-  getSnapshot(): ReadonlyMap<string, boolean> | null;
+  getSnapshot(): ProviderDirectory;
   subscribe(listener: () => void): () => void;
   applyLocal(provider: string, value: boolean): void;
 }
@@ -16,12 +20,12 @@ const stores = new WeakMap<object, SharedProviderStore>();
 function getProviderStore(paseo: Paseo): SharedProviderStore {
   let store = stores.get(paseo);
   if (!store) {
-    let snapshot: ReadonlyMap<string, boolean> | null = null;
+    let snapshot: ProviderDirectory = { enabled: null, labels: new Map() };
     let watcher: ProviderWatcher | null = null;
     const listeners = new Set<() => void>();
 
-    const publish = (next: ReadonlyMap<string, boolean>) => {
-      snapshot = next;
+    const publish = (enabled: ReadonlyMap<string, boolean>, labels: ReadonlyMap<string, string>) => {
+      snapshot = { enabled, labels };
       for (const listener of listeners) listener();
     };
 
@@ -50,9 +54,9 @@ function getProviderStore(paseo: Paseo): SharedProviderStore {
         if (watcher) {
           watcher.applyLocal(provider, value);
         } else {
-          const next = new Map(snapshot ?? []);
+          const next = new Map(snapshot.enabled ?? []);
           next.set(provider, value);
-          publish(next);
+          publish(next, snapshot.labels);
         }
       },
     };
@@ -61,13 +65,11 @@ function getProviderStore(paseo: Paseo): SharedProviderStore {
   return store;
 }
 
-export interface ProviderEnabledState {
-  /** All Paseo providers' enabled flags; null until the initial snapshot resolves. */
-  enabled: ReadonlyMap<string, boolean> | null;
-  /** Managed providers whose `providers[id].enabled` toggle patch is currently in flight. */
-  toggling: Readonly<Partial<Record<Provider, boolean>>>;
+export interface ProviderEnabledState extends ProviderDirectory {
+  /** Providers whose `providers[id].enabled` toggle patch is currently in flight. */
+  toggling: Readonly<Partial<Record<string, boolean>>>;
   /** Patches Paseo's `providers[provider].enabled` setting; resolves to an error message or null. */
-  setEnabled(provider: Provider, value: boolean): Promise<string | null>;
+  setEnabled(provider: string, value: boolean): Promise<string | null>;
 }
 
 /**
@@ -77,14 +79,14 @@ export interface ProviderEnabledState {
  */
 export function useProviderEnabled(): ProviderEnabledState {
   const paseo = usePaseo();
-  const [toggling, setToggling] = useState<Partial<Record<Provider, boolean>>>({});
+  const [toggling, setToggling] = useState<Partial<Record<string, boolean>>>({});
 
   const subscribe = useCallback((listener: () => void) => getProviderStore(paseo).subscribe(listener), [paseo]);
   const getSnapshot = useCallback(() => getProviderStore(paseo).getSnapshot(), [paseo]);
-  const enabled = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const directory = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const setEnabled = useCallback(
-    async (provider: Provider, value: boolean): Promise<string | null> => {
+    async (provider: string, value: boolean): Promise<string | null> => {
       setToggling((prev) => ({ ...prev, [provider]: true }));
       try {
         const { config } = await paseo.config.patch({ providers: { [provider]: { enabled: value } } });
@@ -104,5 +106,5 @@ export function useProviderEnabled(): ProviderEnabledState {
     [paseo],
   );
 
-  return { enabled, toggling, setEnabled };
+  return { ...directory, toggling, setEnabled };
 }

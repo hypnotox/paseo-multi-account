@@ -81,7 +81,7 @@ const addedAccount = z
   .object({
     id: accountId.refine((id) => id !== PRIMARY_ACCOUNT, "The primary account's id is taken"),
     label: accountLabel,
-    color: z.enum(COLOR_NAMES),
+    color: z.enum(COLOR_NAMES).optional(),
     /** The account's own directory on the host, absolute or under the home directory as `~/…`. */
     dir: z
       .string()
@@ -97,7 +97,7 @@ const providerSettings = z
     /** New sessions start on it; falls back to the first enabled account when missing or disabled. */
     defaultAccount: accountId.default(PRIMARY_ACCOUNT),
     primaryLabel: accountLabel,
-    primaryColor: z.enum(COLOR_NAMES).default("orange"),
+    primaryColor: z.enum(COLOR_NAMES).optional(),
     primaryDisabled: disabledFlag,
     added: z
       .array(addedAccount)
@@ -114,7 +114,13 @@ export const accountSettings = defineSettings({
   id: "accounts",
   scope: "host",
   version: 1,
-  schema: z.object({ claude: providerSettings, antigravity: providerSettings, codex: providerSettings }),
+  schema: z.object({
+    claude: providerSettings,
+    antigravity: providerSettings,
+    codex: providerSettings,
+    colors: z.record(z.string(), z.enum(COLOR_NAMES)).default({}),
+    hiddenSources: z.array(z.string()).default([]),
+  }),
 });
 export type AccountSettings = z.infer<typeof accountSettings.schema>;
 
@@ -134,7 +140,13 @@ export interface Account {
 
 function primaryOf(settings: AccountSettings, provider: Provider): Account {
   const { primaryLabel, primaryColor, primaryDisabled } = settings[provider];
-  return { id: PRIMARY_ACCOUNT, label: primaryLabel ?? null, color: primaryColor, dir: null, disabled: primaryDisabled === true };
+  return {
+    id: PRIMARY_ACCOUNT,
+    label: primaryLabel ?? null,
+    color: primaryColor ?? settings.colors[provider] ?? "orange",
+    dir: null,
+    disabled: primaryDisabled === true,
+  };
 }
 
 /** The provider's accounts, the primary first. */
@@ -142,7 +154,7 @@ export function accountsOf(settings: AccountSettings, provider: Provider): Accou
   const added = settings[provider].added.map(({ id, label, color, dir, disabled }) => ({
     id,
     label: label ?? null,
-    color,
+    color: color ?? settings.colors[provider] ?? "orange",
     dir,
     disabled: disabled === true,
   }));
@@ -236,7 +248,7 @@ export function updateAccount(
   settings: AccountSettings,
   provider: Provider,
   id: string,
-  changes: { label: string; color: ColorName; disabled: boolean },
+  changes: { label: string; color: ColorName | undefined; disabled: boolean },
 ): ProviderSettingsInput {
   const current = settings[provider];
   const next: ProviderSettingsInput =
@@ -297,17 +309,18 @@ const DEFAULT_DIR_PREFIX: Record<Provider, string> = {
 const NEW_ACCOUNT_COLORS: readonly ColorName[] = ["blue", "green", "purple", "teal", "pink", "amber", "orange"];
 
 /**
- * A new added account for the provider: the lowest free number, a colour none of its accounts
- * uses yet, and a directory beside the harness's own, such as `~/.claude2`. It has no label.
+ * A new account inherits a configured harness colour. Otherwise pick a distinct colour.
  */
 export function newAccount(settings: AccountSettings, provider: Provider): AddedAccount {
   const accounts = accountsOf(settings, provider);
   const ids = new Set(accounts.map((account) => account.id));
   let number = 2;
   while (ids.has(String(number))) number += 1;
+  const slot = { id: String(number), dir: `${DEFAULT_DIR_PREFIX[provider]}${number}` };
+  if (settings.colors[provider]) return slot;
   const used = new Set(accounts.map((account) => account.color));
   const color = NEW_ACCOUNT_COLORS.find((name) => !used.has(name)) ?? "blue";
-  return { id: String(number), color, dir: `${DEFAULT_DIR_PREFIX[provider]}${number}` };
+  return { ...slot, color };
 }
 
 /**

@@ -31,6 +31,31 @@ function deferred<T>() {
 }
 
 describe("watchProviders", () => {
+  it("publishes the current harness names and drops providers removed from a full snapshot", async () => {
+    let update: ((snapshot: ProviderSnapshot) => void) | undefined;
+    let ids: string[] = [];
+    let title: string | undefined;
+    const watcher = watchProviders(
+      {
+        snapshot: async () => ({ entries: [{ provider: "custom", label: "My CLI" }] }),
+        subscribe: (handler) => {
+          update = handler;
+          return () => {};
+        },
+      },
+      (enabled, labels) => {
+        ids = [...enabled.keys()];
+        title = labels?.get("custom");
+      },
+    );
+    await Promise.resolve();
+    expect(title).toBe("My CLI");
+    update?.({ entries: [{ provider: "pi", label: "Pi" }] });
+    expect(ids).toEqual(["pi"]);
+    expect(title).toBeUndefined();
+    watcher.stop();
+  });
+
   it("handles compact snapshots, hash-only updates, late responses, and local overrides cleanly", async () => {
     const first = deferred<ProviderSnapshot>();
     const second = deferred<ProviderSnapshot>();

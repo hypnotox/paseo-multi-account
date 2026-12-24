@@ -2,8 +2,8 @@ import { type PluginSidebarItemProps, useSettings } from "@getpaseo/plugin/clien
 import { Icon, ProviderIcon, ScrollView, SidebarRow } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, Text, useWindowDimensions, View } from "react-native";
-import { type AccountSettings, accountColor } from "../shared/accounts";
-import { readingDisplayName, resolveReadingAccount } from "../shared/reconcile";
+import type { AccountSettings } from "../shared/accounts";
+import { readingColor, readingDisplayName } from "../shared/reconcile";
 import { fullName, groups, type Reading, sidebarSettings, syncAge } from "../shared/usage";
 import { ACCOUNTS_SCREEN } from "./accounts-screen";
 import { type Colors, usageToneColor, useHighlight, useNow } from "./ui";
@@ -38,8 +38,7 @@ function AccountMetricsStrip({
   muted: boolean;
   lineHeight: number;
 }) {
-  const bound = resolveReadingAccount(account, accountSettings);
-  const numberColor = bound ? accountColor(bound) : c.foregroundMuted;
+  const numberColor = readingColor(account, accountSettings);
 
   return (
     <>
@@ -51,9 +50,9 @@ function AccountMetricsStrip({
           width: 26,
           fontSize: 12,
           lineHeight,
-          fontWeight: bound ? "600" : "400",
+          fontWeight: numberColor ? "600" : "400",
           fontVariant: ["tabular-nums"],
-          color: numberColor,
+          color: numberColor ?? c.foregroundMuted,
         }}
       >
         #{account.number}

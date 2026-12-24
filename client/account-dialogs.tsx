@@ -1,5 +1,5 @@
 import { settingsRpc } from "@getpaseo/plugin";
-import { useRpc } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -8,6 +8,7 @@ import {
   type AccountSettings,
   type AddedAccount,
   accountName,
+  accountSettings,
   addAccount,
   COLOR_NAMES,
   COLORS,
@@ -40,7 +41,7 @@ const numberName = (id: string) => accountName({ id, label: null });
 const labelHint = (id: string) => `Shown instead of "${numberName(id)}". Up to ${LABEL_MAX_LENGTH} characters.`;
 const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
-function ColorPicker({ theme, value, onChange }: { theme: Theme; value: ColorName; onChange(color: ColorName): void }) {
+function ColorPicker({ theme, value, onChange }: { theme: Theme; value: ColorName | undefined; onChange(color: ColorName): void }) {
   return (
     <View style={{ gap: 6 }}>
       <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: "500" }}>Colour</Text>
@@ -79,6 +80,50 @@ function ColorPicker({ theme, value, onChange }: { theme: Theme; value: ColorNam
         })}
       </View>
     </View>
+  );
+}
+
+export function HarnessColorDialog({ theme, title, id, onClose }: { theme: Theme; title: string; id: string; onClose(): void }) {
+  const config = useSettings(accountSettings);
+  const [picked, setPicked] = useState<ColorName | null>();
+  const current = config.status === "ready" ? config.values.colors[id] : undefined;
+  const save = async () => {
+    if (config.status !== "ready" || picked === undefined) return;
+    const colors = { ...config.values.colors };
+    if (picked) colors[id] = picked;
+    else delete colors[id];
+    if (await config.save({ ...config.values, colors }, config.revision)) onClose();
+  };
+  return (
+    <Modal
+      title={`${title} colour`}
+      open
+      onOpenChange={(open) => {
+        if (!open && !config.saving) onClose();
+      }}
+    >
+      <Modal.Content>
+        <ColorPicker theme={theme} value={picked === undefined ? current : (picked ?? undefined)} onChange={setPicked} />
+        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
+          Applies to the heading and accounts without their own colour.
+        </Text>
+        <ErrorText
+          theme={theme}
+          error={config.status === "invalid" || config.status === "error" ? config.error : (config.saveError ?? null)}
+        />
+        <DialogActions>
+          <Button theme={theme} label="Reset" variant="ghost" disabled={config.saving} onPress={() => setPicked(null)} />
+          <Button theme={theme} label="Cancel" disabled={config.saving} onPress={onClose} />
+          <Button
+            theme={theme}
+            label="Save"
+            variant="primary"
+            disabled={config.status !== "ready" || config.saving || picked === undefined}
+            onPress={() => void save()}
+          />
+        </DialogActions>
+      </Modal.Content>
+    </Modal>
   );
 }
 
@@ -207,7 +252,9 @@ export function EditAccountDialog({
   const writePins = useRpc(pinSettingsRpc.write);
   const toast = useToast();
   const [label, setLabel] = useState(account.label ?? "");
-  const [color, setColor] = useState(account.color);
+  const [color, setColor] = useState(
+    account.id === PRIMARY_ACCOUNT ? settings[provider].primaryColor : settings[provider].added.find((a) => a.id === account.id)?.color,
+  );
   const [enabled, setEnabled] = useState(!account.disabled);
   const [error, setError] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -294,6 +341,12 @@ export function EditAccountDialog({
           disabled={pending}
         />
         <ColorPicker theme={theme} value={color} onChange={setColor} />
+        <Checkbox
+          theme={theme}
+          label="Use harness colour"
+          value={!color}
+          onValueChange={(inherit) => setColor(inherit ? undefined : account.color)}
+        />
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
             <View style={{ flex: 1, gap: 2 }}>

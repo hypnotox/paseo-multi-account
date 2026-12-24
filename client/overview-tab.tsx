@@ -6,6 +6,7 @@ import {
   type AccountSettings,
   accountColor,
   accountName,
+  COLORS,
   defaultAccount,
   enabledAccountsOf,
   newAccount,
@@ -14,10 +15,17 @@ import {
   type Provider,
   setDefaultAccount,
 } from "../shared/accounts";
-import { type ManagedOverviewSection, managedAccountKey, type OverviewSection, type UnmanagedOverviewSection } from "../shared/reconcile";
+import {
+  harnessColor,
+  type ManagedOverviewSection,
+  managedAccountKey,
+  type OverviewSection,
+  paseoProviderId,
+  readingColor,
+} from "../shared/reconcile";
 import { displayPlanBadge, type Reading, syncAge } from "../shared/usage";
 import { type AccountDetails, useAccountDetails } from "./account-details";
-import { AddAccountDialog, EditAccountDialog, type SaveProvider } from "./account-dialogs";
+import { AddAccountDialog, EditAccountDialog, HarnessColorDialog, type SaveProvider } from "./account-dialogs";
 import { Button, type Colors, MONOSPACE, Notice, type Theme, ToggleSwitch, tint, useHighlight } from "./ui";
 import { UsageMetricsBody } from "./usage-meters";
 import type { RefreshTarget } from "./usage-store";
@@ -290,6 +298,7 @@ function ManagedAccountCard({
 /** Usage-only card for unmanaged Paseo usage sources (e.g. OpenCode Go, Copilot, or extra Pi/OpenCode logins). */
 function UnmanagedUsageCard({
   reading,
+  settings,
   now,
   colors: c,
   compact,
@@ -297,6 +306,7 @@ function UnmanagedUsageCard({
   onRefresh,
 }: {
   reading: Reading;
+  settings: AccountSettings;
   now: number;
   colors: Colors;
   compact: boolean;
@@ -319,7 +329,10 @@ function UnmanagedUsageCard({
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 15, paddingRight: 10, paddingTop: 10 }}>
         {compact ? <ProviderIcon provider={reading.provider} size={16} color={c.foreground} /> : null}
-        <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 14, fontWeight: "600", flexShrink: 1, minWidth: 0 }}>
+        <Text
+          numberOfLines={1}
+          style={{ color: readingColor(reading, settings) ?? c.foreground, fontSize: 14, fontWeight: "600", flexShrink: 1, minWidth: 0 }}
+        >
           Account {reading.number}
         </Text>
         {planBadge ? (
@@ -360,9 +373,7 @@ function ManagedProviderSectionBody({
   hostId,
   section,
   settings,
-  togglingProvider,
   setProviderEnabled,
-  toggleProvider,
   ready,
   saving,
   save,
@@ -379,9 +390,7 @@ function ManagedProviderSectionBody({
   hostId: string;
   section: ManagedOverviewSection;
   settings: AccountSettings;
-  togglingProvider: boolean;
   setProviderEnabled(value: boolean): Promise<string | null>;
-  toggleProvider(next: boolean): void;
   ready: boolean;
   saving: boolean;
   save: SaveProvider;
@@ -405,10 +414,8 @@ function ManagedProviderSectionBody({
     refresh: refreshDetails,
   } = useAccountDetails(hostId, provider, section.accounts, { reloadOnMount: true });
   const [editing, setEditing] = useState<Account | null>(null);
-  const [adding, setAdding] = useState(false);
   const defaultId = defaultAccount(settings, provider)?.id ?? null;
   const disabled = !ready || saving;
-  const totalCards = section.accounts.length + section.extraReadings.length;
 
   const makeDefault = (id: string) =>
     save(setDefaultAccount(settings, provider, id)).then(
@@ -430,23 +437,7 @@ function ManagedProviderSectionBody({
   };
 
   return (
-    <View style={{ width: twoColumns && totalCards === 1 ? columnWidth : "100%", flexGrow: 1, gap: 10 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 9, flexWrap: "wrap" }}>
-        <ProviderIcon provider={provider} size={18} color={c.foreground} />
-        <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>
-          {section.title}
-        </Text>
-        <View style={{ height: 1, flex: 1, backgroundColor: c.border, minWidth: 16 }} />
-        <Button theme={theme} label="Add account" icon="Plus" iconOnly={compact} disabled={disabled} onPress={() => setAdding(true)} />
-        <ToggleSwitch
-          theme={theme}
-          label={`Enable ${section.title} in Paseo`}
-          value={true}
-          disabled={togglingProvider}
-          onValueChange={toggleProvider}
-        />
-      </View>
-
+    <>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignContent: "stretch", gap: twoColumns ? gap : 10, flexGrow: 1 }}>
         {section.accounts.map((account) => {
           const reading = section.readingByAccountId.get(account.id) ?? null;
@@ -479,6 +470,7 @@ function ManagedProviderSectionBody({
           <View key={reading.key} style={{ width: twoColumns ? columnWidth : "100%", flexGrow: 1 }}>
             <UnmanagedUsageCard
               reading={reading}
+              settings={settings}
               now={now}
               colors={c}
               compact={compact}
@@ -509,114 +501,78 @@ function ManagedProviderSectionBody({
           onClose={() => setEditing(null)}
         />
       ) : null}
-
-      {adding ? (
-        <AddAccountDialog
-          key={newAccount(settings, provider).id}
-          theme={theme}
-          provider={provider}
-          settings={settings}
-          saving={saving}
-          save={save}
-          onClose={(added) => {
-            setAdding(false);
-            if (added) toast.show(`${accountName({ id: added.id, label: added.label ?? null })} added.`);
-          }}
-        />
-      ) : null}
-    </View>
+    </>
   );
 }
 
-function ManagedProviderSection(props: Omit<Parameters<typeof ManagedProviderSectionBody>[0], "toggleProvider">) {
-  const { theme, section, togglingProvider, setProviderEnabled } = props;
+function ProviderHeader({
+  section,
+  theme,
+  settings,
+  busy,
+  onToggle,
+  onAdd,
+  compact,
+}: {
+  section: OverviewSection;
+  theme: Theme;
+  settings: AccountSettings;
+  busy: boolean;
+  onToggle(value: boolean): Promise<string | null>;
+  onAdd(): void;
+  compact: boolean;
+}) {
   const { colors: c } = theme;
   const toast = useToast();
-  const toggleProvider = (next: boolean) =>
-    void setProviderEnabled(next).then(
+  const [choosingColor, setChoosingColor] = useState(false);
+  const standalone = section.kind === "unmanaged" && !section.harness;
+  const color = harnessColor(settings, section.provider);
+  const toggle = (next: boolean) =>
+    void onToggle(next).then(
       (message) => (message === null ? null : toast.error(`Could not update ${section.title}: ${message}`)),
       () => toast.error(`Could not update ${section.title}.`),
     );
-
-  if (section.enabled === true) return <ManagedProviderSectionBody {...props} toggleProvider={toggleProvider} />;
-
   return (
-    <View
-      style={{
-        width: "100%",
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        paddingVertical: 10,
-        paddingHorizontal: 14,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: c.border,
-        backgroundColor: c.surface1,
-        opacity: section.enabled === false ? 0.78 : 1,
-      }}
-    >
-      <ProviderIcon provider={section.provider} size={18} color={c.foregroundMuted} />
-      <Text style={{ color: c.foregroundMuted, fontSize: 16, fontWeight: "600" }}>{section.title}</Text>
-      <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{section.enabled === null ? "Loading…" : "Disabled in Paseo"}</Text>
-      <View style={{ flex: 1 }} />
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <ProviderIcon provider={paseoProviderId(section.provider)} size={18} color={color ? COLORS[color].hex : c.foreground} />
+      <Text
+        accessibilityRole="header"
+        style={{ color: color ? COLORS[color].hex : c.foreground, fontSize: 17, fontWeight: "600", flexShrink: 1 }}
+      >
+        {section.title}
+      </Text>
+      {!section.enabled ? (
+        <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>
+          {section.enabled === null ? "Loading…" : standalone ? "Hidden" : "Disabled in Paseo"}
+        </Text>
+      ) : null}
+      <View style={{ height: 1, flex: 1, backgroundColor: c.border }} />
+      {section.enabled && section.kind === "managed" ? (
+        <Button theme={theme} label="Add account" icon="Plus" iconOnly={compact} disabled={busy} onPress={onAdd} />
+      ) : null}
+      <Button
+        theme={theme}
+        label={`Change ${section.title} colour`}
+        icon="Palette"
+        iconOnly
+        disabled={busy}
+        onPress={() => setChoosingColor(true)}
+      />
       <ToggleSwitch
         theme={theme}
-        label={`Enable ${section.title} in Paseo`}
-        value={false}
-        disabled={section.enabled === null || togglingProvider}
-        onValueChange={toggleProvider}
+        label={standalone ? `Show ${section.title} usage` : `Enable ${section.title} in Paseo`}
+        value={section.enabled === true}
+        disabled={section.enabled === null || busy}
+        onValueChange={toggle}
       />
-    </View>
-  );
-}
-
-function UnmanagedProviderSection({
-  section,
-  colors: c,
-  compact,
-  twoColumns,
-  columnWidth,
-  gap,
-  now,
-  refreshingKeys,
-  refreshingAll,
-  onRefreshTarget,
-}: {
-  section: UnmanagedOverviewSection;
-  colors: Colors;
-  compact: boolean;
-  twoColumns: boolean;
-  columnWidth: number;
-  gap: number;
-  now: number;
-  refreshingKeys: ReadonlySet<string>;
-  refreshingAll: boolean;
-  onRefreshTarget: RefreshHandler;
-}) {
-  return (
-    <View style={{ width: twoColumns && section.readings.length === 1 ? columnWidth : "100%", flexGrow: 1, gap: 10 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 9 }}>
-        <ProviderIcon provider={section.provider} size={18} color={c.foreground} />
-        <Text accessibilityRole="header" style={{ color: c.foreground, fontSize: 17, fontWeight: "600" }}>
-          {section.title}
-        </Text>
-        <View style={{ height: 1, flex: 1, backgroundColor: c.border, marginLeft: 3 }} />
-      </View>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignContent: "stretch", gap: twoColumns ? gap : 10, flexGrow: 1 }}>
-        {section.readings.map((reading) => (
-          <View key={reading.key} style={{ width: twoColumns ? columnWidth : "100%", flexGrow: 1 }}>
-            <UnmanagedUsageCard
-              reading={reading}
-              now={now}
-              colors={c}
-              compact={compact}
-              refreshing={refreshingAll || refreshingKeys.has(reading.key)}
-              onRefresh={() => onRefreshTarget(reading)}
-            />
-          </View>
-        ))}
-      </View>
+      {choosingColor ? (
+        <HarnessColorDialog
+          theme={theme}
+          title={section.title}
+          id={paseoProviderId(section.provider)}
+          onClose={() => setChoosingColor(false)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -642,8 +598,8 @@ export function OverviewTab({
   hostId: string;
   sections: readonly OverviewSection[];
   settings: AccountSettings;
-  toggling: Readonly<Partial<Record<Provider, boolean>>>;
-  setProviderEnabled(provider: Provider, value: boolean): Promise<string | null>;
+  toggling: Readonly<Partial<Record<string, boolean>>>;
+  setProviderEnabled(section: OverviewSection, value: boolean): Promise<string | null>;
   ready: boolean;
   saving: boolean;
   saveProvider(provider: Provider): SaveProvider;
@@ -654,6 +610,8 @@ export function OverviewTab({
   onRefreshTarget: RefreshHandler;
 }) {
   const [gridWidth, setGridWidth] = useState(0);
+  const [adding, setAdding] = useState<Provider | null>(null);
+  const toast = useToast();
   const gap = 14;
   const twoColumns = !compact && gridWidth >= 820;
   const columnWidth = twoColumns ? (gridWidth - gap) / 2 : gridWidth;
@@ -663,44 +621,80 @@ export function OverviewTab({
       onLayout={(e) => setGridWidth(e.nativeEvent.layout.width)}
       style={{ width: "100%", flexDirection: "row", flexWrap: "wrap", columnGap: gap, rowGap: 24 }}
     >
-      {sections.map((section) =>
-        section.kind === "managed" ? (
-          <ManagedProviderSection
-            key={section.provider}
-            theme={theme}
-            hostId={hostId}
-            section={section}
-            settings={settings}
-            togglingProvider={Boolean(toggling[section.provider])}
-            setProviderEnabled={(value) => setProviderEnabled(section.provider, value)}
-            ready={ready}
-            saving={saving}
-            save={saveProvider(section.provider)}
-            compact={compact}
-            twoColumns={twoColumns}
-            columnWidth={columnWidth}
-            gap={gap}
-            now={now}
-            refreshingKeys={refreshingKeys}
-            refreshingAll={refreshingAll}
-            onRefreshTarget={onRefreshTarget}
-          />
-        ) : (
-          <UnmanagedProviderSection
-            key={section.provider}
-            section={section}
-            colors={theme.colors}
-            compact={compact}
-            twoColumns={twoColumns}
-            columnWidth={columnWidth}
-            gap={gap}
-            now={now}
-            refreshingKeys={refreshingKeys}
-            refreshingAll={refreshingAll}
-            onRefreshTarget={onRefreshTarget}
-          />
-        ),
-      )}
+      {sections.map((section) => {
+        const count = section.enabled
+          ? section.kind === "managed"
+            ? section.accounts.length + section.extraReadings.length
+            : section.readings.length
+          : 0;
+        const toggle = (value: boolean) => setProviderEnabled(section, value);
+        const busy = !ready || saving || Boolean(toggling[paseoProviderId(section.provider)]);
+        return (
+          <View key={section.provider} style={{ width: twoColumns && count <= 1 ? columnWidth : "100%", flexGrow: 1, gap: 10 }}>
+            <ProviderHeader
+              theme={theme}
+              settings={settings}
+              section={section}
+              busy={busy}
+              compact={compact || columnWidth < 440}
+              onToggle={toggle}
+              onAdd={() => {
+                if (section.kind === "managed") setAdding(section.provider);
+              }}
+            />
+            {!section.enabled ? null : section.kind === "managed" ? (
+              <ManagedProviderSectionBody
+                theme={theme}
+                hostId={hostId}
+                section={section}
+                settings={settings}
+                setProviderEnabled={toggle}
+                ready={ready}
+                saving={saving}
+                save={saveProvider(section.provider)}
+                compact={compact}
+                twoColumns={twoColumns}
+                columnWidth={columnWidth}
+                gap={gap}
+                now={now}
+                refreshingKeys={refreshingKeys}
+                refreshingAll={refreshingAll}
+                onRefreshTarget={onRefreshTarget}
+              />
+            ) : section.readings.length ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: twoColumns ? gap : 10, flexGrow: 1 }}>
+                {section.readings.map((reading) => (
+                  <View key={reading.key} style={{ width: twoColumns ? columnWidth : "100%", flexGrow: 1 }}>
+                    <UnmanagedUsageCard
+                      reading={reading}
+                      settings={settings}
+                      now={now}
+                      colors={theme.colors}
+                      compact={compact}
+                      refreshing={refreshingAll || refreshingKeys.has(reading.key)}
+                      onRefresh={() => onRefreshTarget(reading)}
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+      {adding ? (
+        <AddAccountDialog
+          key={newAccount(settings, adding).id}
+          theme={theme}
+          provider={adding}
+          settings={settings}
+          saving={saving}
+          save={saveProvider(adding)}
+          onClose={(added) => {
+            setAdding(null);
+            if (added) toast.show(`${accountName({ id: added.id, label: added.label ?? null })} added.`);
+          }}
+        />
+      ) : null}
     </View>
   );
 }
