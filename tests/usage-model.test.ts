@@ -13,31 +13,28 @@ import {
 } from "../shared/reconcile.ts";
 import {
   arrange,
-  chipLabel,
   choicesFor,
+  compareMetricOrder,
   defaultPins,
   displayPlanBadge,
   formatReset,
-  fullName,
   groups,
   moveAccount,
   ordered,
   type Reading,
   type ReadingMetric,
-  shortName,
   sidebarSettings,
   statusCaption,
   syncAge,
   togglePin,
   usagePinSettings,
-  windowLabel,
 } from "../shared/usage.ts";
 
 function metric(id: string, overrides: Partial<ReadingMetric> = {}): ReadingMetric {
   return {
     id,
     kind: id.startsWith("balance:") ? "balance" : "window",
-    label: shortName(id, id),
+    label: id,
     value: "0%",
     percent: id.startsWith("balance:") ? null : 0,
     reset: null,
@@ -133,6 +130,31 @@ describe("defaultPins (generic summary selection)", () => {
 });
 
 describe("ordering, grouping, and pin toggling", () => {
+  it("uses only metric IDs for period ordering, regardless of the labels reported by Paseo", () => {
+    const metrics = [
+      metric("monthly", { label: "5h" }),
+      metric("weekly", { label: "day" }),
+      metric("five_hour", { label: "wk" }),
+      metric("daily", { label: "mo" }),
+    ];
+    expect(metrics.sort(compareMetricOrder).map((m) => m.id)).toEqual(["five_hour", "daily", "weekly", "monthly"]);
+  });
+
+  it("retains native labels in default and toggled pins offline, without saving quota details", () => {
+    const native = { id: "weekly", label: "7d", fullLabel: "Rolling week" };
+    const live = metric("weekly", native);
+    const row = managedReading("codex", "1", { metrics: [live] });
+    const pins = defaultPins([row]);
+    expect(pins[0]?.metrics).toEqual([native]);
+    expect(choicesFor(row, []).find((m) => m.id === "weekly")).toEqual(native);
+    const saved = usagePinSettings.schema.parse({ pins: togglePin([], row, live) });
+    expect(saved.pins?.[0]?.metrics).toEqual([native]);
+    expect(groups([], saved.pins ?? [])[0]?.[0]?.metrics[0]).toMatchObject({ ...native, value: "—" });
+    const offline = { ...row, metrics: [] };
+    expect(choicesFor(offline, [native])).toEqual([{ id: "five_hour", label: "five_hour" }, native]);
+    expect(defaultPins([offline])[0]?.metrics).toEqual([{ id: "weekly", label: "weekly" }]);
+  });
+
   it("orders short windows first, Gemini before 3P, and balances last consistently", () => {
     const ag = managedReading("antigravity", "1", {
       metrics: [
@@ -373,14 +395,7 @@ describe("managed account reconciliation and visibility", () => {
 });
 
 describe("formatting helpers", () => {
-  it("formats short, chip, window, full labels, plan badges, sync age, reset times, and status captions", () => {
-    expect(shortName("3p-weekly", "")).toBe("3P wk");
-    expect(shortName("monthly", "")).toBe("mo");
-    expect(chipLabel("five_hour", "5h")).toBe("5h");
-    expect(chipLabel("gemini-weekly", "wk")).toBe("Gemini wk");
-    expect(chipLabel("3p-5h", "3P 5h")).toBe("Claude/GPT 5h");
-    expect(windowLabel("3p-weekly", "3P wk")).toBe("Claude & GPT · Weekly");
-    expect(fullName("balance:credits", "cr")).toBe("Credits");
+  it("formats plan badges, sync age, reset times, and status captions", () => {
     expect(displayPlanBadge("Codex", "pro")).toBe("Pro");
     expect(displayPlanBadge("OpenCode Go", "Go")).toBeNull();
 

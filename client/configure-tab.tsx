@@ -3,8 +3,10 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { AccountSettings } from "../shared/accounts";
 import { readingColor, readingDisplayName, resolveReadingAccount } from "../shared/reconcile";
-import { chipLabel, choicesFor, fullName, type PinnedMetric, type Reading, type Selection } from "../shared/usage";
+import { choicesFor, type PinnedMetric, type Reading, type Selection } from "../shared/usage";
+import { labelsFor, metricLabel, type SourceLabels } from "../shared/usage-display";
 import { type Colors, usageToneColor, useHighlight } from "./ui";
+import { useUsageLabels } from "./usage-labels";
 
 function MoveButton({
   colors: c,
@@ -52,6 +54,7 @@ function MoveButton({
 
 function MetricChip({
   item,
+  label,
   row,
   accountLabel,
   checked,
@@ -60,6 +63,7 @@ function MetricChip({
   onToggle,
 }: {
   item: PinnedMetric;
+  label: string;
   row: Reading;
   accountLabel: string;
   checked: boolean;
@@ -69,7 +73,6 @@ function MetricChip({
 }) {
   const { active, events } = useHighlight();
   const live = row.metrics.find((m) => m.id === item.id);
-  const label = chipLabel(item.id, live?.fullLabel || item.label);
   const value = live?.value;
   const showValue = Boolean(value && value !== "—");
   const valueColor = checked ? usageToneColor(c, row.stale, live?.percent ?? null, c.foreground) : c.foregroundMuted;
@@ -80,12 +83,13 @@ function MetricChip({
       accessibilityRole="checkbox"
       accessibilityState={{ checked }}
       aria-checked={checked}
-      accessibilityLabel={`${accountLabel}, ${fullName(item.id, live?.fullLabel || item.label)}${showValue ? `, ${value}` : ""}`}
+      accessibilityLabel={`${accountLabel}, ${label}${showValue ? `, ${value}` : ""}`}
       disabled={disabled}
       onPress={onToggle}
       style={({ pressed }) => ({
         flexDirection: "row",
         alignItems: "center",
+        maxWidth: "100%",
         gap: 6,
         paddingHorizontal: 9,
         paddingVertical: 5,
@@ -113,6 +117,7 @@ function MetricChip({
       <Text
         style={{
           fontSize: 12,
+          flexShrink: 1,
           fontWeight: checked ? "600" : "400",
           color: checked ? c.foreground : c.foregroundMuted,
         }}
@@ -138,6 +143,7 @@ function MetricChip({
 
 function ConfigureCard({
   row,
+  labels,
   accountSettings,
   selected,
   offline,
@@ -151,6 +157,7 @@ function ConfigureCard({
   onSelect,
 }: {
   row: Reading;
+  labels: SourceLabels;
   accountSettings: AccountSettings;
   selected: readonly PinnedMetric[];
   offline: boolean;
@@ -220,6 +227,7 @@ function ConfigureCard({
           <MetricChip
             key={item.id}
             item={item}
+            label={metricLabel(item, labels)}
             row={row}
             accountLabel={displayName}
             checked={selected.some((m) => m.id === item.id)}
@@ -258,6 +266,7 @@ export function ConfigureTab({
   onSelect: (row: Reading, metric: PinnedMetric) => void;
 }) {
   const [wide, setWide] = useState(false);
+  const labels = useUsageLabels();
   return (
     <View onLayout={(e) => setWide(e.nativeEvent.layout.width >= 760)} style={{ width: "100%", gap: 8 }}>
       <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
@@ -269,6 +278,7 @@ export function ConfigureTab({
         <ConfigureCard
           key={row.key}
           row={row}
+          labels={labelsFor(labels, row.provider)}
           accountSettings={accountSettings}
           selected={pins.find((pin) => pin.key === row.key)?.metrics ?? []}
           offline={offlineKeys.has(row.key)}

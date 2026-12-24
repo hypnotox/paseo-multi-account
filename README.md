@@ -21,7 +21,7 @@ paseo plugin install git:hypnotox/paseo-multi-account
 Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop and phone) asks once whether to allow the plugin.
 
 - **Update:** `paseo plugin update multi-account`.
-- **Remove:** `paseo plugin remove multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk, but Paseo deletes the plugin's settings: the list of added accounts, their labels and colours, the default accounts, and saved sidebar pins/order. After a reinstall, add the accounts again with the same directories, which keep their logins. To keep the settings instead, copy `~/.paseo/plugin-settings/multi-account/` (`accounts.json` and `pins.json`) before removing and put it back before installing.
+- **Remove:** `paseo plugin remove multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk, but Paseo deletes the plugin's settings. After a reinstall, add the accounts again with the same directories, which keep their logins. To keep your accounts, colours, usage labels and sidebar preferences, copy `~/.paseo/plugin-settings/multi-account/` (`accounts.json`, `display.json` and `pins.json`) before removing and put it back before installing.
 
 ## Add an account
 
@@ -54,6 +54,7 @@ A provider shows no chip or pill when only account 1 is enabled and no running s
 The **Accounts** tab lists every harness Paseo reports, including those without usage data. Disabled harnesses stay at the bottom so you can turn them back on. The OpenCode Go switch controls OpenCode in Paseo. For a usage source with no matching harness, the switch only hides or shows its usage in this plugin.
 
 - **Palette:** choose a harness colour for the heading and accounts that inherit it. Existing saved colours stay in place. Choose **Edit → Use harness colour** on an account to make it follow the harness. New accounts inherit a configured harness colour; otherwise the plugin suggests a distinct colour.
+- **Tags:** enter one label per usage column, such as `5h` for OpenCode Go’s `Rolling`. The same label appears across accounts and devices in the plugin’s cards, pickers and sidebar. The setting follows the usage source, so logins grouped together by Paseo share labels. Clear the field to restore Paseo’s label, including its short form in the sidebar when available. Renaming a column leaves pins, order and reset times intact.
 
 Antigravity refresh stays manual. Each `/usage` call contacts Google, and Paseo documents that the CLI maintainers request user-initiated checks.
 

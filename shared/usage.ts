@@ -3,9 +3,16 @@ import { z } from "zod";
 
 const pinnedMetricSchema = z.object({
   id: z.string(),
+  /** Paseo's short label, or the full label when no short form is available. */
   label: z.string(),
+  /** Older pins only saved the sidebar label. */
+  fullLabel: z.string().exactOptional(),
 });
 export type PinnedMetric = z.infer<typeof pinnedMetricSchema>;
+
+function pinMetric({ id, label, fullLabel }: PinnedMetric): PinnedMetric {
+  return fullLabel === undefined ? { id, label } : { id, label, fullLabel };
+}
 
 const pinnedAccountSchema = z.object({
   key: z.string(),
@@ -52,7 +59,6 @@ type MetricKind = z.infer<typeof metricKindSchema>;
 
 const readingMetricSchema = pinnedMetricSchema.extend({
   kind: metricKindSchema,
-  fullLabel: z.string().optional(),
   value: z.string(),
   percent: z.number().nullable(),
   reset: z.string().nullable(),
@@ -90,7 +96,7 @@ export const refreshUsageRpc = defineRpc({
 });
 
 const DEFAULT_PROVIDER_ORDER = ["claude", "antigravity", "codex"];
-const PERIODS = ["5h", "day", "wk", "mo"];
+const PERIODS = ["5h", "five_hour", "daily", "weekly", "monthly"];
 const FALLBACK_DEFAULT_WINDOWS = new Set(["five_hour", "5h", "weekly", "gemini-5h", "gemini-weekly"]);
 
 function rank(list: readonly string[], key: string): number {
@@ -99,14 +105,14 @@ function rank(list: readonly string[], key: string): number {
 }
 
 /** Sorts quota windows before balances, Gemini before 3P, and shorter windows before longer ones. */
-export function compareMetricOrder(a: { id: string; label: string }, b: { id: string; label: string }): number {
+export function compareMetricOrder(a: { id: string }, b: { id: string }): number {
   const balanceRank = (id: string) => (id.startsWith("balance:") ? 1 : 0);
   const familyRank = (id: string) => (id.startsWith("gemini-") ? 0 : id.startsWith("3p-") ? 1 : 0);
-  const periodRank = (label: string) => rank(PERIODS, label.replace(/^3P\s+/, ""));
+  const periodRank = (id: string) => rank(PERIODS, id.replace(/^(gemini|3p)-/, ""));
   return (
     balanceRank(a.id) - balanceRank(b.id) ||
     familyRank(a.id) - familyRank(b.id) ||
-    periodRank(a.label) - periodRank(b.label) ||
+    periodRank(a.id) - periodRank(b.id) ||
     a.id.localeCompare(b.id)
   );
 }
@@ -126,66 +132,6 @@ export function syncAge(syncedAt: Reading["syncedAt"], now: number): { short: st
     short: `${amount}${unit[0]}`,
     description: `Synced ${amount} ${unit}${amount === 1 ? "" : "s"} ago`,
   };
-}
-
-/** Short sidebar label for a metric window (`5h`, `wk`, `3P wk`, `mo`). */
-export function shortName(id: string, label: string): string {
-  const match = /^(?:(gemini|3p)-)?(five_hour|5h|weekly|monthly|daily)$/.exec(id);
-  if (!match) return label || id;
-  const period = ({ five_hour: "5h", "5h": "5h", weekly: "wk", monthly: "mo", daily: "day" } as const)[
-    match[2] as "five_hour" | "5h" | "weekly" | "monthly" | "daily"
-  ];
-  return match[1] === "3p" ? `3P ${period}` : period;
-}
-
-const CHIP_LABELS: Readonly<Record<string, string>> = {
-  five_hour: "5h",
-  "5h": "5h",
-  weekly: "Weekly",
-  monthly: "Monthly",
-  daily: "Daily",
-  "balance:credits": "Credits",
-  "gemini-5h": "Gemini 5h",
-  "gemini-weekly": "Gemini wk",
-  "3p-5h": "Claude/GPT 5h",
-  "3p-weekly": "Claude/GPT wk",
-};
-
-export function chipLabel(id: string, label: string): string {
-  return (Object.hasOwn(CHIP_LABELS, id) ? CHIP_LABELS[id] : undefined) ?? (label || id);
-}
-
-const WINDOW_LABELS: Readonly<Record<string, string>> = {
-  five_hour: "Five-hour",
-  "5h": "Five-hour",
-  weekly: "Weekly",
-  monthly: "Monthly",
-  daily: "Daily",
-  "gemini-5h": "Gemini · 5h",
-  "gemini-weekly": "Gemini · Weekly",
-  "3p-5h": "Claude & GPT · 5h",
-  "3p-weekly": "Claude & GPT · Weekly",
-};
-
-export function windowLabel(id: string, label: string): string {
-  return (Object.hasOwn(WINDOW_LABELS, id) ? WINDOW_LABELS[id] : undefined) ?? label;
-}
-
-const FULL_LABELS: Readonly<Record<string, string>> = {
-  five_hour: "Five-hour limit",
-  "5h": "Five-hour limit",
-  weekly: "Weekly limit",
-  monthly: "Monthly limit",
-  daily: "Daily limit",
-  "balance:credits": "Credits",
-  "gemini-5h": "Gemini · Five-hour limit",
-  "gemini-weekly": "Gemini · Weekly limit",
-  "3p-5h": "Claude and GPT · Five-hour limit",
-  "3p-weekly": "Claude and GPT · Weekly limit",
-};
-
-export function fullName(id: string, label: string): string {
-  return (Object.hasOwn(FULL_LABELS, id) ? FULL_LABELS[id] : undefined) ?? label;
 }
 
 /** Formats a plan badge, omitting words already present in the provider's title (e.g. "OpenCode Go"). */
@@ -307,9 +253,9 @@ export function choicesFor(row: Reading, selected: readonly PinnedMetric[]): Pin
         : row.provider === "opencode-go"
           ? ["weekly", "monthly"]
           : [];
-  const choices = new Map<string, PinnedMetric>(known.map((id) => [id, { id, label: shortName(id, id) }]));
-  for (const { id, label } of [...selected, ...row.metrics]) {
-    choices.set(id, { id, label });
+  const choices = new Map<string, PinnedMetric>(known.map((id) => [id, { id, label: id }]));
+  for (const metric of [...selected, ...row.metrics]) {
+    choices.set(metric.id, pinMetric(metric));
   }
   return [...choices.values()].sort(compareMetricOrder);
 }
@@ -324,7 +270,7 @@ export function defaultPins(rows: readonly Reading[]): Selection[] {
       const firstWindow = sorted.find((m) => m.kind === "window") ?? sorted[0];
       if (firstWindow) picked = [firstWindow];
     }
-    const metrics: PinnedMetric[] = picked.map(({ id, label }) => ({ id, label }));
+    const metrics = picked.map(pinMetric);
     if (!metrics.length) {
       const fallbackId =
         row.provider === "antigravity"
@@ -333,7 +279,7 @@ export function defaultPins(rows: readonly Reading[]): Selection[] {
             ? "weekly"
             : null;
       if (!fallbackId) return [];
-      metrics.push({ id: fallbackId, label: shortName(fallbackId, fallbackId) });
+      metrics.push({ id: fallbackId, label: fallbackId });
     }
     return [{ key: row.key, provider: row.provider, title: row.title, number: row.number, metrics }];
   });
@@ -346,9 +292,7 @@ export function togglePin(
   metric: PinnedMetric,
 ): Selection[] {
   const current = pins.find((pin) => pin.key === row.key)?.metrics ?? [];
-  const metrics = current.some((m) => m.id === metric.id)
-    ? current.filter((m) => m.id !== metric.id)
-    : [...current, { id: metric.id, label: metric.label }];
+  const metrics = current.some((m) => m.id === metric.id) ? current.filter((m) => m.id !== metric.id) : [...current, pinMetric(metric)];
   const next = pins.filter((pin) => pin.key !== row.key);
   if (metrics.length) next.push({ key: row.key, provider: row.provider, title: row.title, number: row.number, metrics });
   return next.sort(compareAccounts);

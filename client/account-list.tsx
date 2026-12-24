@@ -11,9 +11,11 @@ import {
   type Provider,
 } from "../shared/accounts";
 import { managedAccountKey } from "../shared/reconcile";
-import { compareMetricOrder, displayPlanBadge, formatReset, statusCaption, syncAge, windowLabel } from "../shared/usage";
+import { compareMetricOrder, displayPlanBadge, formatReset, statusCaption, syncAge } from "../shared/usage";
+import { labelsFor, metricLabel } from "../shared/usage-display";
 import { useAccountDetails } from "./account-details";
 import { type Theme, usageToneColor, useNow } from "./ui";
+import { useUsageLabels } from "./usage-labels";
 import { useHostUsage, useRefreshWithToast } from "./usage-store";
 
 export interface AccountListProps {
@@ -33,6 +35,7 @@ export interface AccountListProps {
 /** One row per enabled account (plus the current account if soft-disabled): colour, email, plan and live quota. */
 export function AccountList({ theme, hostId, provider, settings, current, note, disabled, onPick }: AccountListProps) {
   const { colors: c } = theme;
+  const labels = labelsFor(useUsageLabels(), provider);
   const allAccounts = accountsOf(settings, provider);
   const { accounts: details, loading, error } = useAccountDetails(hostId, provider, allAccounts);
   const { reports, refreshingKeys, refreshingAll, refreshAccount } = useHostUsage(hostId);
@@ -115,7 +118,7 @@ export function AccountList({ theme, hostId, provider, settings, current, note, 
                           numberOfLines={1}
                         >
                           {[
-                            `${windowLabel(w.id, w.fullLabel ?? w.label)}: ${w.value}${reading?.stale && w.value !== "—" ? "*" : ""}`,
+                            `${metricLabel(w, labels)}: ${w.value}${reading?.stale && w.value !== "—" ? "*" : ""}`,
                             reset ? `resets ${reset}` : "",
                           ]
                             .filter(Boolean)

@@ -18,6 +18,7 @@ import {
   cleanupAccountRpc,
 } from "../shared/accounts.ts";
 import { listUsageRpc, refreshUsageRpc, usagePinSettings } from "../shared/usage.ts";
+import { usageDisplaySettings } from "../shared/usage-display.ts";
 import { cardDirs, codexCardDirs, isolateLogins, signInClaude, signInCodex, tempDir } from "./helpers.ts";
 
 const temp = tempDir();
@@ -522,11 +523,12 @@ describe("account info", () => {
     });
   });
 
-  it("registers usage pin settings and usage RPCs alongside account host info", async () => {
+  it("registers usage pin and display settings and usage RPCs alongside account host info", async () => {
     const { info, registeredSettings, handlers } = start(configured());
 
     expect(registeredSettings.has(accountSettings.id)).toBe(true);
     expect(registeredSettings.has(usagePinSettings.id)).toBe(true);
+    expect(registeredSettings.has(usageDisplaySettings.id)).toBe(true);
     expect(handlers.has(listUsageRpc.name)).toBe(true);
     expect(handlers.has(refreshUsageRpc.name)).toBe(true);
 

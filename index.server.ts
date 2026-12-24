@@ -29,6 +29,7 @@ import {
   resolveDraftAccount,
 } from "./shared/accounts.ts";
 import { listUsageRpc, refreshUsageRpc, usagePinSettings } from "./shared/usage.ts";
+import { usageDisplaySettings } from "./shared/usage-display.ts";
 
 // paseo-continuity's public metadata key on a handoff successor: the predecessor's agent id.
 const PREDECESSOR_KEY = "paseo-continuity.predecessor";
@@ -106,6 +107,7 @@ export default function contribute(server: PluginServerContext) {
 
   const settings = server.registerSettings(accountSettings);
   server.registerSettings(usagePinSettings);
+  server.registerSettings(usageDisplaySettings);
 
   const readSettings = async (): Promise<AccountSettings> => {
     const seqBefore = subscribeSeq;

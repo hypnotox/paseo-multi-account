@@ -4,12 +4,14 @@ import { useState } from "react";
 import { ActivityIndicator, Pressable, Text, useWindowDimensions, View } from "react-native";
 import type { AccountSettings } from "../shared/accounts";
 import { readingColor, readingDisplayName } from "../shared/reconcile";
-import { fullName, groups, type Reading, sidebarSettings, syncAge } from "../shared/usage";
+import { groups, type Reading, sidebarSettings, syncAge } from "../shared/usage";
+import { labelsFor, metricLabel, type SourceLabels } from "../shared/usage-display";
 import { ACCOUNTS_SCREEN } from "./accounts-screen";
 import { type Colors, usageToneColor, useHighlight, useNow } from "./ui";
+import { useUsageLabels } from "./usage-labels";
 import { useRefreshWithToast, useUsage } from "./usage-store";
 
-type AccountWithAge = Reading & { age: ReturnType<typeof syncAge> };
+type AccountWithAge = Reading & { age: ReturnType<typeof syncAge>; labels: SourceLabels };
 
 function metricColor(c: Colors, stale: boolean, muted: boolean, percent: number | null) {
   if (muted) return c.foregroundMuted;
@@ -18,9 +20,7 @@ function metricColor(c: Colors, stale: boolean, muted: boolean, percent: number 
 
 function accountAccessibilityLabel(account: AccountWithAge, settings: AccountSettings): string {
   const name = readingDisplayName(account, settings);
-  const readings = account.metrics
-    .map((m) => `${fullName(m.id, m.fullLabel ?? m.label)} ${m.value === "—" ? "unavailable" : m.value}`)
-    .join(", ");
+  const readings = account.metrics.map((m) => `${metricLabel(m, account.labels)} ${m.value === "—" ? "unavailable" : m.value}`).join(", ");
   return `${name}, ${readings}. ${account.age.description}`;
 }
 
@@ -60,7 +60,7 @@ function AccountMetricsStrip({
       <ScrollView horizontal style={{ flex: 1 }} contentContainerStyle={{ columnGap: 12 }}>
         {account.metrics.map((m) => (
           <View key={m.id} style={{ flexDirection: "row", gap: 5, alignItems: "center", minWidth: 60 }}>
-            <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{m.label}</Text>
+            <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{metricLabel(m, account.labels, "sidebar")}</Text>
             <Text
               style={{
                 fontSize: 13,
@@ -185,11 +185,13 @@ function SidebarUsageSummary({ theme: { colors: c }, host, openScreen, layout }:
   const now = useNow(15_000);
   const fallbackHighlight = useHighlight();
   const handleRefresh = useRefreshWithToast(refreshAccount, accounts);
+  const labels = useUsageLabels();
 
   const providers = groups(rows, pins, order).map((group) =>
     group.map((account) => ({
       ...account,
       age: syncAge(account.syncedAt, now),
+      labels: labelsFor(labels, account.provider),
     })),
   );
   const statusMessage = usageError ?? configError ?? (loading ? "Loading usage…" : null);

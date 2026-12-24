@@ -75,6 +75,34 @@ function slot(overrides: Partial<ManagedUsageSlot> & Pick<ManagedUsageSlot, "pro
 }
 
 describe("usage parser and allowlisted error classification", () => {
+  it("preserves native window and balance labels, falling back from a blank short label to the native full label", () => {
+    const entry = parseUsageEntry(
+      rawEntry({
+        sourceId: "multi-account-antigravity",
+        report: {
+          status: "available",
+          windows: [
+            { id: "3p-weekly", label: "Models · Weekly · Disabled", shortLabel: "Models 7d" },
+            { id: "gemini-5h", label: "Gemini session", shortLabel: " " },
+            { id: "daily", label: "Today" },
+          ],
+          balances: [
+            { id: "credits", label: "Remaining credits", shortLabel: "Funds" },
+            { id: "spend", label: "Spend", shortLabel: " " },
+          ],
+        },
+      }),
+    );
+    expect(entry?.provider).toBe("antigravity");
+    expect(entry?.metrics).toMatchObject([
+      { id: "3p-weekly", label: "Models 7d", fullLabel: "Models · Weekly · Disabled" },
+      { id: "gemini-5h", label: "Gemini session", fullLabel: "Gemini session" },
+      { id: "daily", label: "Today", fullLabel: "Today" },
+      { id: "balance:credits", label: "Funds", fullLabel: "Remaining credits" },
+      { id: "balance:spend", label: "Spend", fullLabel: "Spend" },
+    ]);
+  });
+
   it("parses windows with summary flag, balances, manual unfetched status, and never leaks provider error internals", () => {
     const parsed = parseUsageList([
       rawEntry(),

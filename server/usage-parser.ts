@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type ReadingMetric, type ReadingStatus, type RefreshMode, shortName } from "../shared/usage.ts";
+import type { ReadingMetric, ReadingStatus, RefreshMode } from "../shared/usage.ts";
 
 const cliWindowSchema = z.object({
   id: z.string(),
@@ -171,7 +171,7 @@ function mapEntry(entry: CliUsageEntry): ParsedUsageEntry | null {
     return {
       id: w.id,
       kind: "window",
-      label: shortName(w.id, w.shortLabel || w.label),
+      label: w.shortLabel?.trim() ? w.shortLabel : w.label,
       fullLabel: w.label,
       percent,
       value: percent === null ? "—" : `${Math.round(percent)}%`,
@@ -186,7 +186,7 @@ function mapEntry(entry: CliUsageEntry): ParsedUsageEntry | null {
     metrics.push({
       id: `balance:${b.id}`,
       kind: "balance",
-      label: b.shortLabel || b.label,
+      label: b.shortLabel?.trim() ? b.shortLabel : b.label,
       fullLabel: b.label,
       value,
       percent: null,

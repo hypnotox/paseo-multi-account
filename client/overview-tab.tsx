@@ -27,6 +27,7 @@ import { displayPlanBadge, type Reading, syncAge } from "../shared/usage";
 import { type AccountDetails, useAccountDetails } from "./account-details";
 import { AddAccountDialog, EditAccountDialog, HarnessColorDialog, type SaveProvider } from "./account-dialogs";
 import { Button, type Colors, MONOSPACE, Notice, type Theme, ToggleSwitch, tint, useHighlight } from "./ui";
+import { UsageLabelsButton } from "./usage-labels";
 import { UsageMetricsBody } from "./usage-meters";
 import type { RefreshTarget } from "./usage-store";
 
@@ -527,6 +528,7 @@ function ProviderHeader({
   const [choosingColor, setChoosingColor] = useState(false);
   const standalone = section.kind === "unmanaged" && !section.harness;
   const color = harnessColor(settings, section.provider);
+  const readings = section.kind === "managed" ? [...section.readingByAccountId.values(), ...section.extraReadings] : section.readings;
   const toggle = (next: boolean) =>
     void onToggle(next).then(
       (message) => (message === null ? null : toast.error(`Could not update ${section.title}: ${message}`)),
@@ -558,6 +560,9 @@ function ProviderHeader({
         disabled={busy}
         onPress={() => setChoosingColor(true)}
       />
+      {section.enabled && (section.kind === "managed" || readings.length > 0) ? (
+        <UsageLabelsButton provider={section.provider} readings={readings} colors={c} />
+      ) : null}
       <ToggleSwitch
         theme={theme}
         label={standalone ? `Show ${section.title} usage` : `Enable ${section.title} in Paseo`}

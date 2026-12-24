@@ -1,12 +1,25 @@
 import { Pressable, Text, View } from "react-native";
-import { compareMetricOrder, formatReset, fullName, type Reading, type ReadingMetric, statusCaption, windowLabel } from "../shared/usage";
+import { compareMetricOrder, formatReset, type Reading, type ReadingMetric, statusCaption } from "../shared/usage";
+import { labelsFor, metricLabel } from "../shared/usage-display";
 import { type Colors, usageToneColor, useHighlight } from "./ui";
+import { useUsageLabels } from "./usage-labels";
 
-function WindowMeter({ metric, stale, now, colors: c }: { metric: ReadingMetric; stale: boolean; now: number; colors: Colors }) {
+function WindowMeter({
+  metric,
+  label,
+  stale,
+  now,
+  colors: c,
+}: {
+  metric: ReadingMetric;
+  label: string;
+  stale: boolean;
+  now: number;
+  colors: Colors;
+}) {
   const reset = metric.reset ? formatReset(metric.reset, now) : null;
   const pct = metric.percent;
   const clamped = pct === null ? 0 : Math.max(0, Math.min(100, pct));
-  const label = windowLabel(metric.id, metric.fullLabel || metric.label);
 
   return (
     <View style={{ gap: 6 }}>
@@ -62,6 +75,7 @@ export function UsageMetricsBody({
   onRefresh: () => void;
 }) {
   const fetchHover = useHighlight();
+  const labels = labelsFor(useUsageLabels(), reading.provider);
   const windows = reading.metrics.filter((m) => m.kind === "window").sort(compareMetricOrder);
   const balances = reading.metrics.filter((m) => m.kind === "balance");
   const caption = statusCaption(reading);
@@ -70,7 +84,7 @@ export function UsageMetricsBody({
   return (
     <View style={{ gap: 12 }}>
       {windows.map((metric) => (
-        <WindowMeter key={metric.id} metric={metric} stale={reading.stale} now={now} colors={c} />
+        <WindowMeter key={metric.id} metric={metric} label={metricLabel(metric, labels)} stale={reading.stale} now={now} colors={c} />
       ))}
 
       {balances.length ? (
@@ -84,9 +98,7 @@ export function UsageMetricsBody({
         >
           {balances.map((metric) => (
             <View key={metric.id} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-              <Text style={{ color: c.foregroundMuted, fontSize: 13, flexShrink: 1 }}>
-                {fullName(metric.id, metric.fullLabel ?? metric.label)}
-              </Text>
+              <Text style={{ color: c.foregroundMuted, fontSize: 13, flexShrink: 1 }}>{metricLabel(metric, labels)}</Text>
               <Text
                 style={{
                   fontSize: windows.length ? 14 : 15,
