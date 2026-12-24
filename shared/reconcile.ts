@@ -119,9 +119,7 @@ export function pruneManagedAccountPins(values: UsagePinSettings, provider: Prov
 
 type PinReadResult = { status: "ready"; revision: string; values: unknown } | { status: "invalid"; revision: string; error: string };
 type PinWriteResult =
-  | { status: "saved"; revision: string; values: unknown }
-  | { status: "conflict"; error: string }
-  | { status: "invalid"; error: string };
+  { status: "saved"; revision: string; values: unknown } | { status: "conflict"; error: string } | { status: "invalid"; error: string };
 
 /**
  * Reliably prunes a managed slot from host-scoped `pins` settings by reading the latest revision

@@ -23,7 +23,7 @@
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run deadcode && npm test"
   },
   "devDependencies": {
-    "@biomejs/biome": "*",
+    "@biomejs/biome": "2.6.12",
     "@getpaseo/plugin": "0.22.4",
     "@types/node": "22",
     "@types/react": "~19.2.0",
