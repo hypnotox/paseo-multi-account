@@ -12,6 +12,29 @@ import { type MirrorEntry, mirrorEntries } from "./mirror.ts";
 const SSH_MARKER = "127.0.0.1 0 127.0.0.1 0";
 
 /**
+ * Optional Paseo provider command. A per-session wrap disables Paseo's transcript observer.
+ * Keep `acp` separate: Paseo replaces it with `--version` or `-p /usage` for its own probes.
+ * Paseo uses ANTIGRAVITY_HOME for both transcript discovery and the usage account key.
+ * Consume it here so agy and its child processes only see the usual directory flag.
+ */
+export const ANTIGRAVITY_COMMAND = [
+  "/bin/sh",
+  "-c",
+  'if [ -n "$PASEO_MULTI_ACCOUNT_AGY_DIR" ]; then set -- "--gemini_dir=$PASEO_MULTI_ACCOUNT_AGY_DIR" "$@"; unset ANTIGRAVITY_HOME; fi; unset PASEO_MULTI_ACCOUNT_AGY_DIR; exec "$0" "$@"',
+  "agy",
+  "acp",
+] as const;
+
+function usesAccountLauncher(command: unknown): boolean {
+  if (!Array.isArray(command)) return false;
+  if (command.length === ANTIGRAVITY_COMMAND.length && ANTIGRAVITY_COMMAND.every((part, i) => command[i] === part)) return true;
+  if (command[0] === ANTIGRAVITY_COMMAND[0]) {
+    throw new Error("Unrecognized Antigravity shell launcher. Restore the multi-account command or use the default agy command.");
+  }
+  return false;
+}
+
+/**
  * What an added account's data directory shares with the primary's: settings, global instructions,
  * MCP servers, plugins and projects under `config/`, and the conversations with what agy keeps per
  * conversation. The token, logs, caches, summary databases, updater and daemon state stay the
@@ -37,6 +60,9 @@ const dirArgs = (dir: string | null) => (dir ? [`--gemini_dir=${dir}`] : []);
 
 function accountEnv(env: Env, dir: string | null): Env {
   const next = { ...env };
+  const previous = next.PASEO_MULTI_ACCOUNT_AGY_DIR;
+  if (previous && next.ANTIGRAVITY_HOME === join(previous, "antigravity-cli")) delete next.ANTIGRAVITY_HOME;
+  delete next.PASEO_MULTI_ACCOUNT_AGY_DIR;
   if (dir) next.SSH_CONNECTION = SSH_MARKER;
   else if (next.SSH_CONNECTION === SSH_MARKER) delete next.SSH_CONNECTION;
   return next;
@@ -44,6 +70,7 @@ function accountEnv(env: Env, dir: string | null): Env {
 
 /** Antigravity's CLI plus the launch Paseo's own usage source needs to report an added account. */
 export interface AntigravityHarness extends AccountHarness {
+  launch(env: Env, dir: string | null, addedDirs: readonly string[], command?: unknown): ReturnType<AccountHarness["launch"]>;
   /** The launch of a session on an added account, without the shell wrap an open hook needs. */
   directLaunch(dir: string): ProviderLaunch;
 }
@@ -62,12 +89,16 @@ export function antigravityHarness(home: string): AntigravityHarness {
   return {
     primaryDir,
 
-    launch(env, dir) {
-      if (!dir) return { env: accountEnv(env, null) };
+    launch(env, dir, _addedDirs, command) {
+      const next = accountEnv(env, dir);
+      if (!dir) return { env: next };
+      if (usesAccountLauncher(command)) {
+        return { env: { ...next, PASEO_MULTI_ACCOUNT_AGY_DIR: dir, ANTIGRAVITY_HOME: join(dir, "antigravity-cli") } };
+      }
       // Paseo starts the harness as [...wrap, command, ...args], so the shell gets $0 = the data
       // directory and $1 = agy, then agy's arguments; the flag has to follow `agy` itself.
       const wrap = ["/bin/sh", "-c", 'dir=$0; cmd=$1; shift; exec "$cmd" --gemini_dir="$dir" "$@"', dir] as const;
-      return { env: accountEnv(env, dir), wrap };
+      return { env: next, wrap };
     },
 
     directLaunch: (dir) => ({ command: "agy", args: [...dirArgs(dir), "acp"], env: accountEnv(process.env as Env, dir) }),

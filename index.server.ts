@@ -249,7 +249,7 @@ export default function contribute(server: PluginServerContext) {
 
   // Every open of a session (create, resume, reload) picks its login here. Paseo lets this hook
   // change env and wrap, but not metadata.
-  const removeOpen = server.addHook("agent.open.before", async ({ request }) => {
+  const removeOpen = server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     const provider = request.provider;
     if (!isAccountProvider(provider)) return;
     const values = await readSettings();
@@ -264,6 +264,10 @@ export default function contribute(server: PluginServerContext) {
     if (directory?.issue) throw new Error(directory.issue);
     const dir = directory?.dir ?? null;
     if (dir && request.purpose === "interactive") await mirrors.run(provider, dir, () => isMirrorEligible(provider, dir, true));
+    if (provider === "antigravity" && dir) {
+      const { config } = await paseo.config.get();
+      return { ...request, ...antigravity.launch(request.env, dir, [], config.providers.antigravity?.command) };
+    }
     // Include old launch spellings (and disabled added accounts) when clearing an inherited directory on the primary.
     const addedDirs = [
       ...values[provider].added.map((added) => expandHome(added.dir, home)),

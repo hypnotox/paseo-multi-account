@@ -12,7 +12,7 @@ import { inputSchema as claudeInput } from "./vendor/claude/shared/input.ts";
 import { discover as discoverCodex, fetchUsage as fetchCodexUsage } from "./vendor/codex/server/usage.ts";
 import { inputSchema as codexInput } from "./vendor/codex/shared/input.ts";
 
-/** The time the Claude and Codex sources measure with. Tests replace the system clock. */
+/** The clock for session hide windows. Tests replace the system clock. */
 interface UsageClock {
   /** The current time in milliseconds. */
   now(): number;
@@ -191,9 +191,9 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
     fetch: (input) => fetchCodexUsage(codexInput.parse(input)),
   });
 
-  // Antigravity: the built-in source, handed the launch of a session on the account. It keys an
-  // account by login directory, which that launch does not name, so the key is set here the way
-  // Paseo keys the primary account.
+  // Only the dedicated command gives Paseo's usage source the added account's directory.
+  // A wrapped session still needs our direct launch and directory key.
+  const antigravityHidden = createSessionHideTracker(clock, settleMs, hideWindowMs);
   const { provider: _builtinProvider, ...usage } = new AntigravityUsage().registration();
   server.registerUsageSource({
     ...usage,
@@ -201,10 +201,17 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
     icon: "server/vendor/antigravity/icon.svg",
     providers: ["antigravity"],
     discover: async (scope): Promise<UsageAccount[]> => {
-      if (scope.kind !== "global") return [];
+      if (scope.kind === "session") {
+        const dir = scope.env.PASEO_MULTI_ACCOUNT_AGY_DIR;
+        if (scope.provider === "antigravity" && dir && scope.env.ANTIGRAVITY_HOME === join(dir, "antigravity-cli")) {
+          antigravityHidden.record(dir);
+        }
+        return [];
+      }
       const epoch = pruneEpoch.antigravity;
+      const dirs = await antigravityHidden.visible(() => options.addedDirs("antigravity"));
       const found = await Promise.all(
-        (await options.addedDirs("antigravity")).map(async (dir) => {
+        dirs.map(async (dir) => {
           const email = await options.antigravityEmail(dir);
           const accounts = await usage.discover({ kind: "global", launch: options.antigravityLaunch(dir) });
           const mapped = accounts.map((account) => ({
@@ -225,6 +232,7 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
   return {
     prune(keepDirs) {
       claudeHidden.prune(keepDirs.claude);
+      antigravityHidden.prune(keepDirs.antigravity);
       codexHidden.prune(keepDirs.codex);
       pruneDiscovered("claude", keepDirs.claude);
       pruneDiscovered("antigravity", keepDirs.antigravity);

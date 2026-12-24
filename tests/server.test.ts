@@ -5,8 +5,11 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.server.ts";
+import { ANTIGRAVITY_COMMAND } from "../server/antigravity.ts";
+import { Usage as AntigravityUsage } from "../server/vendor/antigravity/usage.ts";
 import {
   type AccountSettings,
+  ANTIGRAVITY_USAGE_SOURCE,
   accountInfoRpc,
   accountSettings,
   accountSettingsFeed,
@@ -65,7 +68,7 @@ afterEach(() => {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 /** Starts the plugin on a stand-in for Paseo's server context. */
-function start(initial: AccountSettings) {
+function start(initial: AccountSettings, command?: readonly string[]) {
   const handlers = new Map<string, Handler>();
   const hooks = new Map<string, Handler>();
   const usageSources = new Map<string, UsageSourceRegistration>();
@@ -112,6 +115,7 @@ function start(initial: AccountSettings) {
   let rejectBackgroundList = false;
   let listPageSize = 200;
   const paseo = {
+    config: { get: async () => ({ config: { providers: { antigravity: { command } } } }) },
     agents: {
       list: async (options?: { page?: { limit?: number; cursor?: string }; filter?: { includeBackground?: boolean } }) => {
         if (rejectBackgroundList && options?.filter?.includeBackground) {
@@ -138,6 +142,7 @@ function start(initial: AccountSettings) {
     metadata,
     liveAgents,
     registeredSettings,
+    usageSources,
     handlers,
     setListBehavior(opts: { rejectBackgroundList?: boolean; listPageSize?: number }) {
       if (opts.rejectBackgroundList !== undefined) rejectBackgroundList = opts.rejectBackgroundList;
@@ -303,6 +308,46 @@ describe("opening a Codex session", () => {
 });
 
 describe("opening an Antigravity session", () => {
+  it("uses the added account's usage key for session discovery and yields its plugin card to Paseo", async () => {
+    const { open, usageSources } = start(configured(), ANTIGRAVITY_COMMAND);
+    const source = usageSources.get(ANTIGRAVITY_USAGE_SOURCE);
+    if (!source) throw new Error("Missing Antigravity source");
+    const builtin = new AntigravityUsage().registration();
+    const [command, ...args] = ANTIGRAVITY_COMMAND;
+    const [primary] = await builtin.discover({ kind: "global", launch: { command, args, env: { HOME: temp.dir } } });
+    const [plugin] = await source.discover({ kind: "global" });
+    const added = await open({ provider: "antigravity", metadata: { antigravityAccount: "2" } });
+    const env = { HOME: temp.dir, ...added?.env };
+    const session = { kind: "session", provider: "antigravity", env, launch: { command, args, env } } as const;
+    const [scoped] = await builtin.discover(session);
+    expect(scoped?.key).toBeTruthy();
+    expect(scoped?.key).not.toBe(primary?.key);
+    expect(scoped?.key).toBe(plugin?.key);
+    const listing = source.discover({ kind: "global" });
+    await source.discover(session);
+    expect(await listing).toEqual([]);
+  });
+
+  it("keeps the observer enabled only with the dedicated launcher and clears its selector on return to primary", async () => {
+    const { open } = start(configured(), ANTIGRAVITY_COMMAND);
+    for (const purpose of ["interactive", "history"]) {
+      const added = await open({ provider: "antigravity", purpose, metadata: { antigravityAccount: "2" } });
+      expect(added?.wrap).toBeUndefined();
+      expect(added?.env.PASEO_MULTI_ACCOUNT_AGY_DIR).toBe(home(".gemini2"));
+      expect(added?.env.SSH_CONNECTION).toBeTruthy();
+      expect(added?.env.ANTIGRAVITY_HOME).toBe(home(".gemini2", "antigravity-cli"));
+      const primary = await open({ provider: "antigravity", env: { ...added?.env } });
+      expect(primary?.env).toEqual({});
+      const custom = await open({ provider: "antigravity", env: { ...added?.env, ANTIGRAVITY_HOME: home("custom") } });
+      expect(custom?.env).toEqual({ ANTIGRAVITY_HOME: home("custom") });
+    }
+  });
+
+  it("refuses a modified shell launcher instead of injecting agy flags into sh", async () => {
+    const { open } = start(configured(), ["/bin/sh", "-c", "exec agy acp"]);
+    await expect(open({ provider: "antigravity", metadata: { antigravityAccount: "2" } })).rejects.toThrow(/launcher/);
+  });
+
   it("on an added account wraps the launch with its data directory and makes agy sign in from the token file", async () => {
     const { open } = start(configured());
     const result = await open({ provider: "antigravity", metadata: { antigravityAccount: "2" } });

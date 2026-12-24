@@ -1,7 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { antigravityHarness } from "../server/antigravity.ts";
+import { ANTIGRAVITY_COMMAND, antigravityHarness } from "../server/antigravity.ts";
 import { hashKey } from "../server/harness.ts";
 import { tempDir } from "./helpers.ts";
 
@@ -12,6 +13,26 @@ afterEach(() => {
 });
 
 describe("the Antigravity mirror", () => {
+  it("passes the exact directory to agy and preserves primary, usage and version invocations", () => {
+    writeFileSync(
+      join(temp.dir, "agy"),
+      `#!/bin/sh\nprintf "%s\\n" "\${PASEO_MULTI_ACCOUNT_AGY_DIR-unset}" "\${ANTIGRAVITY_HOME-unset}" "$@"\n`,
+      { mode: 0o700 },
+    );
+    const [shell, ...args] = ANTIGRAVITY_COMMAND;
+    const run = (dir: string, ...tail: string[]) =>
+      execFileSync(shell, [...args.slice(0, -1), ...tail], {
+        env: { HOME: temp.dir, PATH: temp.dir, PASEO_MULTI_ACCOUNT_AGY_DIR: dir, ANTIGRAVITY_HOME: "custom" },
+        encoding: "utf8",
+      });
+    const dir = join(temp.dir, "a b ' $HOME ; *");
+    expect(run(dir, "acp")).toBe(`unset\nunset\n--gemini_dir=${dir}\nacp\n`);
+    expect(run(dir, "-p", "/usage")).toBe(`unset\nunset\n--gemini_dir=${dir}\n-p\n/usage\n`);
+    expect(run("", "acp")).toBe("unset\ncustom\nacp\n");
+    expect(run("", "--version")).toBe("unset\ncustom\n--version\n");
+    expect(run("", "-p", "/usage")).toBe("unset\ncustom\n-p\n/usage\n");
+  });
+
   it("replaces copies of the rewritten files, shares CLI keybindings, skills and GEMINI.md, and preserves separate files", async () => {
     const primary = join(temp.dir, ".gemini");
     const added = join(temp.dir, ".gemini2");

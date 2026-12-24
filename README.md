@@ -49,6 +49,18 @@ An account shows as its number, such as **Account 2**, unless you give it a labe
 
 A provider shows no chip or pill when only account 1 is enabled and no running session is on another account. When the single enabled account is an added account, or a running session sits on a disabled account, the chip or pill stays visible so you can see which login it uses.
 
+Antigravity refresh stays manual. Each `/usage` call contacts Google, and Paseo documents that the CLI maintainers request user-initiated checks.
+
+### Antigravity subagents on added accounts
+
+Paseo 0.22.4 skips subagent tracking when a plugin wraps the session command. On Linux, you can opt into a dedicated provider command instead. It points Paseo’s transcript reader and quota checks at the selected account’s `antigravity-cli/` directory. Keep `brain/` mirrored to retain access to transcripts when moving between accounts. Another plugin adding a launch wrap will still prevent tracking.
+
+1. Check that `agy` is on the daemon’s `PATH` and that you use Paseo’s default Antigravity command. If you have a custom command, keep it until you have reviewed how it selects the executable and account.
+2. From the plugin directory shown by `paseo plugin ls`, run `node scripts/antigravity-command.ts`. It prints a JSON array and leaves your configuration untouched.
+3. Set `agents.providers.antigravity.command` in the daemon’s `config.json` to that exact array, preserving the other settings. Restart the daemon and reopen the session.
+
+To revert, remove that `command` setting and restart the daemon. The plugin then uses its usual launch wrapper for added accounts. The provider command lives in Paseo’s configuration and survives plugin removal.
+
 ## What an added account shares
 
 Account 1 is the source. The plugin links the added account's directory to it when the account is added, when the plugin starts or its settings change, each time a session opens on the account, and when the account list, the Accounts page or its **Refresh** asks for the accounts' state.
