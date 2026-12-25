@@ -1,6 +1,6 @@
 {
   "name": "paseo-multi-account",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Several logins per harness in Paseo: pick the Claude, Antigravity or Codex account per session and move running Claude or Antigravity sessions to another account.",
   "license": "AGPL-3.0-only",
