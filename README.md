@@ -62,11 +62,13 @@ Antigravity refresh stays manual. Each `/usage` call contacts Google, and Paseo 
 
 Paseo 0.22.4 skips subagent tracking when a plugin wraps the session command. On Linux, you can opt into a dedicated provider command instead. It points Paseo’s transcript reader and quota checks at the selected account’s `antigravity-cli/` directory. Keep `brain/` mirrored to retain access to transcripts when moving between accounts. Another plugin adding a launch wrap will still prevent tracking.
 
-1. Check that `agy` is on the daemon’s `PATH` and that you use Paseo’s default Antigravity command. If you have a custom command, keep it until you have reviewed how it selects the executable and account.
-2. From the plugin directory shown by `paseo plugin ls`, run `node scripts/antigravity-command.ts`. It prints a JSON array and leaves your configuration untouched.
-3. Set `agents.providers.antigravity.command` in the daemon’s `config.json` to that exact array, preserving the other settings. Restart the daemon and reopen the session.
+1. Save the current value of `agents.providers.antigravity.command` in the daemon’s `config.json` if you have one.
+2. From the plugin directory shown by `paseo plugin ls`, run the command that matches your setup. It prints a JSON array and leaves your configuration untouched.
+   - For `agy` on the daemon’s `PATH`, run `node scripts/antigravity-command.ts`.
+   - For an `agy`-compatible executable, run `node scripts/antigravity-command.ts "/absolute/path/to/executable"` with its actual path. The script keeps symlinks intact. The executable must handle `--gemini_dir=…`, `acp`, `--version` and `-p /usage`. If your custom command needs extra arguments or selects an account itself, keep it until you’ve reviewed how it handles these calls.
+3. Set `agents.providers.antigravity.command` to that exact array, preserving the other settings. Restart the daemon and reopen the session.
 
-To revert, remove that `command` setting and restart the daemon. The plugin then uses its usual launch wrapper for added accounts. The provider command lives in Paseo’s configuration and survives plugin removal.
+To revert, restore your previous command or remove the setting if you used Paseo’s default. Restart the daemon and reopen the session. The provider command survives plugin removal.
 
 ## What an added account shares
 

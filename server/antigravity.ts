@@ -1,5 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { ProviderLaunch } from "@getpaseo/plugin/server/provider";
 import { type AccountHarness, type Env, hashKey, shellWord } from "./harness.ts";
 import { type MirrorEntry, mirrorEntries } from "./mirror.ts";
@@ -17,21 +17,25 @@ const SSH_MARKER = "127.0.0.1 0 127.0.0.1 0";
  * Paseo uses ANTIGRAVITY_HOME for both transcript discovery and the usage account key.
  * Consume it here so agy and its child processes only see the usual directory flag.
  */
-export const ANTIGRAVITY_COMMAND = [
-  "/bin/sh",
-  "-c",
-  'if [ -n "$PASEO_MULTI_ACCOUNT_AGY_DIR" ]; then set -- "--gemini_dir=$PASEO_MULTI_ACCOUNT_AGY_DIR" "$@"; unset ANTIGRAVITY_HOME; fi; unset PASEO_MULTI_ACCOUNT_AGY_DIR; exec "$0" "$@"',
-  "agy",
-  "acp",
-] as const;
+export function antigravityCommand(executable = "agy") {
+  return [
+    "/bin/sh",
+    "-c",
+    'if [ -n "$PASEO_MULTI_ACCOUNT_AGY_DIR" ]; then set -- "--gemini_dir=$PASEO_MULTI_ACCOUNT_AGY_DIR" "$@"; unset ANTIGRAVITY_HOME; fi; unset PASEO_MULTI_ACCOUNT_AGY_DIR; exec "$0" "$@"',
+    executable,
+    "acp",
+  ] as const;
+}
+
+export const ANTIGRAVITY_COMMAND = antigravityCommand();
 
 function usesAccountLauncher(command: unknown): boolean {
-  if (!Array.isArray(command)) return false;
-  if (command.length === ANTIGRAVITY_COMMAND.length && ANTIGRAVITY_COMMAND.every((part, i) => command[i] === part)) return true;
-  if (command[0] === ANTIGRAVITY_COMMAND[0]) {
-    throw new Error("Unrecognized Antigravity shell launcher. Restore the multi-account command or use the default agy command.");
-  }
-  return false;
+  if (!Array.isArray(command) || command[0] !== ANTIGRAVITY_COMMAND[0]) return false;
+  // Only the shell's $0 may vary. Compare the entire command, including the script and final acp.
+  const executable: unknown = command[3];
+  const expected = typeof executable === "string" && isAbsolute(executable) ? antigravityCommand(executable) : ANTIGRAVITY_COMMAND;
+  if (command.length === expected.length && expected.every((part, i) => command[i] === part)) return true;
+  throw new Error("Unrecognized Antigravity shell launcher. Restore the multi-account command or use the default agy command.");
 }
 
 /**

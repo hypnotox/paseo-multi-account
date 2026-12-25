@@ -1,6 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANTIGRAVITY_COMMAND, antigravityHarness } from "../server/antigravity.ts";
 import { hashKey } from "../server/harness.ts";
@@ -12,7 +13,32 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-describe("the Antigravity mirror", () => {
+describe("the dedicated Antigravity command", () => {
+  const script = fileURLToPath(new URL("../scripts/antigravity-command.ts", import.meta.url));
+  const generate = (...args: string[]) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8", env: { HOME: temp.dir } });
+
+  it("prints the existing agy command by default", () => {
+    const result = generate();
+    expect(result.status).toBe(0);
+    // Already saved in daemon configurations. The generator and matcher may change together.
+    expect(JSON.parse(result.stdout)).toEqual([
+      "/bin/sh",
+      "-c",
+      'if [ -n "$PASEO_MULTI_ACCOUNT_AGY_DIR" ]; then set -- "--gemini_dir=$PASEO_MULTI_ACCOUNT_AGY_DIR" "$@"; unset ANTIGRAVITY_HOME; fi; unset PASEO_MULTI_ACCOUNT_AGY_DIR; exec "$0" "$@"',
+      "agy",
+      "acp",
+    ]);
+  });
+
+  it("rejects relative executable names and extra arguments without printing a command", () => {
+    for (const args of [[""], ["./agy"], ["other"], [join(temp.dir, "agy"), "acp"]]) {
+      const result = generate(...args);
+      expect(result.status).toBe(2);
+      expect(result.stderr).toMatch(/usage/i);
+      expect(result.stdout).toBe("");
+    }
+  });
+
   it("passes the exact directory to agy and preserves primary, usage and version invocations", () => {
     writeFileSync(
       join(temp.dir, "agy"),
@@ -33,6 +59,64 @@ describe("the Antigravity mirror", () => {
     expect(run("", "-p", "/usage")).toBe("unset\ncustom\n-p\n/usage\n");
   });
 
+  it("runs an absolute executable unchanged, with the selected account and scope and no extra wrap", () => {
+    const target = join(temp.dir, "probe");
+    const executable = join(temp.dir, "custom agy ' $HOME ; *");
+    writeFileSync(
+      target,
+      `#!/bin/sh
+printf "%s\\n" "$0" "$PASEO_SCOPE_ID" "\${PASEO_MULTI_ACCOUNT_AGY_DIR-unset}" "\${ANTIGRAVITY_HOME-unset}" "$@"
+`,
+      { mode: 0o700 },
+    );
+    symlinkSync(target, executable);
+    const [shell, flag, launcher] = ANTIGRAVITY_COMMAND;
+    const result = generate(executable);
+    expect(result.status).toBe(0);
+    const command: unknown = JSON.parse(result.stdout);
+    expect(command).toEqual([shell, flag, launcher, executable, "acp"]);
+
+    const harness = antigravityHarness(temp.dir);
+    const dir = join(temp.dir, "account two");
+    const env = { HOME: temp.dir, PATH: temp.dir, PASEO_SCOPE_ID: "work" };
+    const added = harness.launch(env, dir, [], command);
+    expect(added.wrap).toBeUndefined();
+    expect(added.env.PASEO_MULTI_ACCOUNT_AGY_DIR).toBe(dir);
+    expect(added.env.ANTIGRAVITY_HOME).toBe(join(dir, "antigravity-cli"));
+    expect(added.env.SSH_CONNECTION).toBeTruthy();
+    const run = (launchEnv: Record<string, string>, ...args: string[]) =>
+      execFileSync(shell, [flag, launcher, executable, ...args], { env: launchEnv, encoding: "utf8" });
+    const output = `${executable}\nwork\nunset\nunset\n`;
+    expect(run(added.env, "acp")).toBe(`${output}--gemini_dir=${dir}\nacp\n`);
+    expect(run(added.env, "-p", "/usage")).toBe(`${output}--gemini_dir=${dir}\n-p\n/usage\n`);
+
+    const primary = harness.launch(added.env, null, [], command);
+    expect(primary).toEqual({ env });
+    expect(run(primary.env, "acp")).toBe(`${output}acp\n`);
+    expect(run(primary.env, "--version")).toBe(`${output}--version\n`);
+  });
+
+  it("accepts only the dedicated shell, script and arguments around an absolute path or agy", () => {
+    const harness = antigravityHarness(temp.dir);
+    const [shell, flag, launcher] = ANTIGRAVITY_COMMAND;
+    const executable = join(temp.dir, "custom");
+    const dir = join(temp.dir, "account");
+    for (const command of [
+      [shell, "-x", launcher, executable, "acp"],
+      [shell, flag, `${launcher} `, executable, "acp"],
+      [shell, flag, launcher, "./agy", "acp"],
+      [shell, flag, launcher, "other", "acp"],
+      [shell, flag, launcher, executable, "--version"],
+      [shell, flag, launcher, executable],
+      [shell, flag, launcher, executable, "acp", "extra"],
+    ]) {
+      expect(() => harness.launch({}, dir, [], command)).toThrow(/launcher/);
+    }
+    expect(harness.launch({}, dir, [], [executable, "acp"]).wrap?.at(-1)).toBe(dir);
+  });
+});
+
+describe("the Antigravity mirror", () => {
   it("replaces copies of the rewritten files, shares CLI keybindings, skills and GEMINI.md, and preserves separate files", async () => {
     const primary = join(temp.dir, ".gemini");
     const added = join(temp.dir, ".gemini2");
