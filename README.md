@@ -14,15 +14,17 @@ An added account shares the first account's configuration, plugins, skills and c
 
 ## Installation
 
+**Switching from `multi-account`?** Disable the old installation first. Back up `~/.paseo/plugin-settings/multi-account/` if present and copy its contents to `~/.paseo/plugin-settings/hypnotox-multi-account/` before installing. Verify the account mappings before reopening sessions.
+
 ```bash
 paseo daemon config set pluginsEnabled true
 paseo plugin install git:hypnotox/paseo-multi-account
 ```
 
-Run `paseo plugin ls` to confirm `multi-account` is `running`. Each app (desktop and phone) asks once whether to allow the plugin.
+Run `paseo plugin ls` to confirm `hypnotox-multi-account` is `running`. Each app (desktop and phone) asks once whether to allow the plugin.
 
-- **Update:** `paseo plugin update multi-account`.
-- **Remove:** `paseo plugin remove multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk, but Paseo deletes the plugin's settings. After a reinstall, add the accounts again with the same directories, which keep their logins. To keep your accounts, colours, usage labels and sidebar preferences, copy `~/.paseo/plugin-settings/multi-account/` (`accounts.json`, `display.json` and `pins.json`) before removing and put it back before installing.
+- **Update:** `paseo plugin update hypnotox-multi-account`.
+- **Remove:** `paseo plugin remove hypnotox-multi-account`. All sessions then run on account 1. The added accounts' directories stay on disk, but Paseo deletes the plugin's settings. After a reinstall, add the accounts again with the same directories, which keep their logins. To keep your accounts, colours, usage labels and sidebar preferences, copy `~/.paseo/plugin-settings/hypnotox-multi-account/` (`accounts.json`, `display.json` and `pins.json`) before removing and put it back before installing.
 
 ## Add an account
 

@@ -29,7 +29,7 @@ Split across two domains (Accounts and Usage) plus a thin reconciliation/integra
 - A key of `.claude.json` that holds a credential or belongs to one login goes into `OWN_KEY` in `server/claude-profile.ts`; every other key is copied from the primary.
 - Credentials are never read into settings, logs, RPC results or tests. The plugin reports a login's email only.
 - Do not edit `server/vendor/`; rerun `scripts/vendor-paseo-usage.sh`. The copies are excluded from Biome and knip and carry `// @ts-nocheck`.
-- The plugin id stays `multi-account` and the metadata keys stay `claudeAccount`, `antigravityAccount` and `codexAccount`: settings, each app's consent and existing sessions depend on them.
+- Keep the Paseo plugin ID `hypnotox-multi-account` stable for settings and app consent. Preserve the metadata keys `claudeAccount`, `antigravityAccount` and `codexAccount` for existing sessions.
 - Probe Paseo behaviour only with a throwaway daemon home or throwaway agents, never by installing, reloading or reconfiguring the user's live plugin or daemon without the user's approval.
 - Server code must run under Node's type stripping (no enums or parameter properties). Source files (`index.*`, `server/`, `client/`, `shared/`) may not import `@getpaseo/client` or `@getpaseo/protocol`, not even types; derive SDK types from `PluginClientContext` and validate CLI JSON with Zod at the boundary.
 - Never commit machine-specific absolute paths. Docs describe how the plugin and Paseo behave in general; do not record anyone's local setup or run logs.

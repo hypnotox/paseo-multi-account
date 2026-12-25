@@ -1,5 +1,5 @@
 {
-  "id": "multi-account",
+  "id": "hypnotox-multi-account",
   "name": "Accounts",
   "description": "Several logins per harness and synced usage meters: pick Claude, Antigravity or Codex accounts per session, move running sessions, and track usage across all providers.",
   "build": [["npm", "ci", "--omit=dev", "--ignore-scripts"]],
