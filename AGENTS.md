@@ -47,7 +47,7 @@ Split across two domains (Accounts and Usage) plus a thin reconciliation/integra
 
 ## Commands and gates
 
-- Run `npm ci` with Node 22.18 or newer. Keep the [core library](https://github.com/hypnotox/paseo-plugin-core) and reusable CI workflow pinned to the same commit. Commit the lockfile with dependency changes.
+- Run `npm ci` with Node 22.18 or newer. Pin the [core library](https://github.com/hypnotox/paseo-plugin-core) by Git tag and `plugin-ci.yml` to that tag's commit. Pin `plugin-release.yml` independently. Commit the lockfile with dependency changes.
 - `npm run check`: formatting, lint, types, dead code and tests; CI runs the same. `npm run format` applies formatting and import order. Use `npx vitest run <file>` for narrow feedback.
 
 Before committing, review the full diff, then run `npm run check`.

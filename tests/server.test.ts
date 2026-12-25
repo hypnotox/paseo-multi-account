@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
+import { connectRuntime, type Daemon } from "paseo-plugin-core/runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.server.ts";
 import { ANTIGRAVITY_COMMAND } from "../server/antigravity.ts";
@@ -40,7 +41,7 @@ const configured = (): AccountSettings =>
     codex: { added: [{ id: "2", color: "blue", dir: "~/.codex2" }] },
   });
 
-let stops: (() => void)[] = [];
+let stops: (() => void | Promise<void>)[] = [];
 
 beforeEach(() => {
   isolateLogins(temp.dir);
@@ -57,8 +58,8 @@ beforeEach(() => {
   writeFileSync(home(".codex", "config.toml"), "");
 });
 
-afterEach(() => {
-  for (const stop of stops) stop();
+afterEach(async () => {
+  for (const stop of stops) await stop();
   stops = [];
   vi.useRealTimers();
   vi.unstubAllEnvs();
@@ -71,7 +72,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 /** Starts the plugin on a stand-in for Paseo's server context. */
 function start(initial: AccountSettings, command?: readonly string[]) {
   const handlers = new Map<string, Handler>();
-  const hooks = new Map<string, Handler>();
+  const hooks = new Map<string, Set<Handler>>();
   const usageSources = new Map<string, UsageSourceRegistration>();
   const registeredSettings = new Set<string>();
   let current = initial;
@@ -98,11 +99,14 @@ function start(initial: AccountSettings, command?: readonly string[]) {
     },
     registerUsageSource: (source: UsageSourceRegistration) => usageSources.set(source.id, source),
     addHook: (name: string, handler: Handler) => {
-      hooks.set(name, handler);
-      return () => hooks.delete(name);
+      const callbacks = hooks.get(name) ?? new Set<Handler>();
+      callbacks.add(handler);
+      hooks.set(name, callbacks);
+      return () => callbacks.delete(handler);
     },
   };
-  stops.push(contribute(server as unknown as PluginServerContext));
+  const stop = contribute(server as unknown as PluginServerContext);
+  stops.push(stop);
 
   /** Agent metadata by id, as the plugin reads and writes it through Paseo. */
   const metadata = new Map<string, Record<string, unknown>>();
@@ -116,8 +120,11 @@ function start(initial: AccountSettings, command?: readonly string[]) {
   }[] = [];
   let rejectBackgroundList = false;
   let listPageSize = 200;
+  const installation = { path: process.cwd() };
+  const plugins = { "hypnotox-multi-account": installation, observer: installation };
   const paseo = {
-    config: { get: async () => ({ config: { providers: { antigravity: { command } } } }) },
+    hosts: { list: async () => ({ self: { serverId: "accounts-test" } }) },
+    config: { get: async () => ({ config: { plugins, providers: { antigravity: { command } } } }) },
     agents: {
       list: async (options?: { page?: { limit?: number; cursor?: string }; filter?: { includeBackground?: boolean } }) => {
         if (rejectBackgroundList && options?.filter?.includeBackground) {
@@ -138,9 +145,18 @@ function start(initial: AccountSettings, command?: readonly string[]) {
       }),
     },
   };
-  const hook = async <T>(name: string, payload: unknown) => (await hooks.get(name)?.(payload as never, { paseo } as never)) as T;
+  const hook = async <T>(name: string, payload: unknown) => {
+    let result: unknown;
+    for (const callback of hooks.get(name) ?? []) {
+      const next = await callback(payload as never, { paseo } as never);
+      if (next !== undefined) result = next;
+    }
+    return result as T;
+  };
 
   return {
+    stop,
+    paseo,
     metadata,
     liveAgents,
     registeredSettings,
@@ -207,6 +223,20 @@ function start(initial: AccountSettings, command?: readonly string[]) {
 const linkTarget = (path: string) => (lstatSync(path).isSymbolicLink() ? readlinkSync(path) : null);
 
 describe("opening a Claude session", () => {
+  it("uses the recorded login through a runtime outage and after becoming the host", async () => {
+    const { open, paseo, stop } = start(configured());
+    const request = { provider: "claude", metadata: { claudeAccount: "2" } };
+    const identify = vi.spyOn(paseo.hosts, "list").mockRejectedValueOnce(new Error("daemon identity unavailable"));
+    expect((await open(request))?.env.CLAUDE_CONFIG_DIR).toBe(home(".claude2"));
+    expect(identify).toHaveBeenCalledOnce();
+    expect((await open(request))?.env.CLAUDE_CONFIG_DIR).toBe(home(".claude2"));
+    const observer = await connectRuntime({ id: "observer", paseo: paseo as unknown as Daemon });
+    stops.push(() => observer.close());
+    expect(observer.status().leader).toBe("hypnotox-multi-account");
+    await stop();
+    expect(observer.status().participants).toEqual(["observer"]);
+  });
+
   it("on an added account mirrors the primary and points Claude Code at the account's directory", async () => {
     const { open } = start(configured());
     const result = await open({ provider: "claude", metadata: { claudeAccount: "3" } });

@@ -111,6 +111,8 @@ The launch maps explicit settings for inline hooks in the shared `config.toml` a
 
 ## How accounts are kept apart
 
+When an agent opens, Multi Account can host other plugins’ modules in the [shared runtime](https://github.com/hypnotox/paseo-plugin-core/blob/v0.3.0/runtime.md). Multi Account keeps login selection, launch settings and usage reports out of shared hooks and runtime checkpoints. It can select the recorded account even when the runtime is unavailable.
+
 - **Claude:** a session on an added account starts with `CLAUDE_CONFIG_DIR` set to the account's directory.
 - **Antigravity:** a session on an added account starts as `agy --gemini_dir=<directory>` with `SSH_CONNECTION` set to `127.0.0.1 0 127.0.0.1 0`. The OS keyring holds only account 1's login, and with an SSH variable set `agy` signs in from a token file in its data directory instead. Shell commands of such a session inherit the variable, so a tool that behaves differently over SSH does so there.
 - **Codex:** a session on an added account starts with `CODEX_HOME` set to the account's directory and `CODEX_SQLITE_HOME` set to `~/.codex` (unless `CODEX_SQLITE_HOME` is already set).

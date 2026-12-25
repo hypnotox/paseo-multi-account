@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { predecessorOf, subscription } from "paseo-plugin-core";
+import { createAdapter } from "paseo-plugin-core/runtime";
 import { accountDirectories, removeAddedAccountDirectory } from "./server/account-directories.ts";
 import { antigravityHarness } from "./server/antigravity.ts";
 import { claudeHarness } from "./server/claude.ts";
@@ -66,7 +67,12 @@ async function hasLiveAgentOnAccount(paseo: PluginHandlerContext["paseo"], provi
   }
 }
 
-export default function contribute(server: PluginServerContext) {
+export default createAdapter(
+  { id: "hypnotox-multi-account", report: (error) => warn("shared runtime unavailable", error) },
+  registerAccounts,
+);
+
+function registerAccounts(server: PluginServerContext) {
   const home = homedir();
   const antigravity = antigravityHarness(home);
   const harnesses: Record<Provider, AccountHarness> = { claude: claudeHarness(home), antigravity, codex: codexHarness(home) };
