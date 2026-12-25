@@ -3,9 +3,10 @@ import { resolve } from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { subscription } from "paseo-plugin-core";
 import { predecessorOf } from "paseo-plugin-core/contracts/continuity";
+import { usesProviderCommand, withLaunch } from "paseo-plugin-core/launch";
 import { createAdapter } from "paseo-plugin-core/runtime";
 import { accountDirectories, removeAddedAccountDirectory } from "./server/account-directories.ts";
-import { antigravityHarness } from "./server/antigravity.ts";
+import { antigravityHarness, antigravityProviderLaunch } from "./server/antigravity.ts";
 import { claudeHarness } from "./server/claude.ts";
 import { codexHarness } from "./server/codex.ts";
 import { type AccountHarness, expandHome } from "./server/harness.ts";
@@ -34,6 +35,7 @@ import {
 import { listUsageRpc, refreshUsageRpc, usagePinSettings } from "./shared/usage.ts";
 import { usageDisplaySettings } from "./shared/usage-display.ts";
 
+const PLUGIN_ID = "hypnotox-multi-account";
 const MAX_REMOVED_DIRS = 64;
 
 const warn = (message: string, cause?: unknown) => console.warn(`[multi-account] ${message}`, ...(cause === undefined ? [] : [cause]));
@@ -68,10 +70,7 @@ async function hasLiveAgentOnAccount(paseo: PluginHandlerContext["paseo"], provi
   }
 }
 
-export default createAdapter(
-  { id: "hypnotox-multi-account", report: (error) => warn("shared runtime unavailable", error) },
-  registerAccounts,
-);
+export default createAdapter({ id: PLUGIN_ID, report: (error) => warn("shared runtime unavailable", error) }, registerAccounts);
 
 function registerAccounts(server: PluginServerContext) {
   const home = homedir();
@@ -280,16 +279,25 @@ function registerAccounts(server: PluginServerContext) {
     if (directory?.issue) throw new Error(directory.issue);
     const dir = directory?.dir ?? null;
     if (dir && request.purpose === "interactive") await mirrors.run(provider, dir, () => isMirrorEligible(provider, dir, true));
+    const env = withLaunch(request.env, PLUGIN_ID);
+    const command = dir && provider !== "claude" ? (await paseo.config.get()).config.providers[provider]?.command : undefined;
     if (provider === "antigravity" && dir) {
-      const { config } = await paseo.config.get();
-      return { ...request, ...antigravity.launch(request.env, dir, [], config.providers.antigravity?.command) };
+      if (usesProviderCommand(provider, command)) {
+        const { env: selected, ...launch } = antigravityProviderLaunch(env, dir);
+        return { ...request, env: withLaunch(selected, PLUGIN_ID, launch) };
+      }
+      return { ...request, ...antigravity.launch(env, dir, [], command) };
     }
     // Include old launch spellings (and disabled added accounts) when clearing an inherited directory on the primary.
     const addedDirs = [
       ...values[provider].added.map((added) => expandHome(added.dir, home)),
       ...[...directories.values()].map(({ dir }) => dir),
     ];
-    return { ...request, ...harnesses[provider].launch(request.env, dir, addedDirs) };
+    const launch = harnesses[provider].launch(env, dir, addedDirs);
+    if (provider === "codex" && launch.wrap && usesProviderCommand(provider, command)) {
+      return { ...request, env: withLaunch(launch.env, PLUGIN_ID, { prefix: launch.wrap }) };
+    }
+    return { ...request, ...launch };
   });
 
   // Record the choice before the first open so a change of default cannot separate launch from metadata.

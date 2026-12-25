@@ -72,6 +72,15 @@ function accountEnv(env: Env, dir: string | null): Env {
   return next;
 }
 
+/** Paseo needs the account home for observation. Only the directory flag should reach agy. */
+export function antigravityProviderLaunch(env: Env, dir: string) {
+  return {
+    env: { ...accountEnv(env, dir), PASEO_MULTI_ACCOUNT_AGY_DIR: dir, ANTIGRAVITY_HOME: join(dir, "antigravity-cli") },
+    args: dirArgs(dir),
+    unset: ["PASEO_MULTI_ACCOUNT_AGY_DIR", "ANTIGRAVITY_HOME"],
+  };
+}
+
 /** Antigravity's CLI plus the launch Paseo's own usage source needs to report an added account. */
 export interface AntigravityHarness extends AccountHarness {
   launch(env: Env, dir: string | null, addedDirs: readonly string[], command?: unknown): ReturnType<AccountHarness["launch"]>;
@@ -94,11 +103,9 @@ export function antigravityHarness(home: string): AntigravityHarness {
     primaryDir,
 
     launch(env, dir, _addedDirs, command) {
+      if (dir && usesAccountLauncher(command)) return { env: antigravityProviderLaunch(env, dir).env };
       const next = accountEnv(env, dir);
       if (!dir) return { env: next };
-      if (usesAccountLauncher(command)) {
-        return { env: { ...next, PASEO_MULTI_ACCOUNT_AGY_DIR: dir, ANTIGRAVITY_HOME: join(dir, "antigravity-cli") } };
-      }
       // Paseo starts the harness as [...wrap, command, ...args], so the shell gets $0 = the data
       // directory and $1 = agy, then agy's arguments; the flag has to follow `agy` itself.
       const wrap = ["/bin/sh", "-c", 'dir=$0; cmd=$1; shift; exec "$cmd" --gemini_dir="$dir" "$@"', dir] as const;

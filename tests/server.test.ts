@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
 import { PREDECESSOR_KEY } from "paseo-plugin-core/contracts/continuity";
+import { providerCommand, withLaunch } from "paseo-plugin-core/launch";
 import { connectRuntime, type Daemon } from "paseo-plugin-core/runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.server.ts";
@@ -71,7 +73,7 @@ afterEach(async () => {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 /** Starts the plugin on a stand-in for Paseo's server context. */
-function start(initial: AccountSettings, command?: readonly string[]) {
+function start(initial: AccountSettings, command?: readonly string[], codexCommand?: readonly string[]) {
   const handlers = new Map<string, Handler>();
   const hooks = new Map<string, Set<Handler>>();
   const usageSources = new Map<string, UsageSourceRegistration>();
@@ -125,7 +127,7 @@ function start(initial: AccountSettings, command?: readonly string[]) {
   const plugins = { "hypnotox-multi-account": installation, observer: installation };
   const paseo = {
     hosts: { list: async () => ({ self: { serverId: "accounts-test" } }) },
-    config: { get: async () => ({ config: { plugins, providers: { antigravity: { command } } } }) },
+    config: { get: async () => ({ config: { plugins, providers: { antigravity: { command }, codex: { command: codexCommand } } } }) },
     agents: {
       list: async (options?: { page?: { limit?: number; cursor?: string }; filter?: { includeBackground?: boolean } }) => {
         if (rejectBackgroundList && options?.filter?.includeBackground) {
@@ -298,6 +300,60 @@ describe("opening a Claude session", () => {
   it("leaves other providers alone", async () => {
     const { open } = start(configured());
     expect(await open({ provider: "opencode", metadata: { claudeAccount: "2" } })).toBeUndefined();
+  });
+});
+
+describe("Core provider commands", () => {
+  const agy = providerCommand("antigravity");
+  const codex = providerCommand("codex");
+  const peer = withLaunch({}, "hypnotox-example", { order: -10, prefix: ["/usr/bin/env", "PEER=present"] });
+
+  function run(command: readonly string[], env: Record<string, string>) {
+    const [executable, ...args] = command;
+    if (!executable) throw new Error("Missing launcher");
+    return execFileSync(executable, args, {
+      env: { HOME: temp.dir, PATH: `${temp.dir}:${process.env.PATH}`, ...env },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+  }
+
+  it("keeps Antigravity observable, passes the selected directory only once and clears it on a switch", async () => {
+    writeFileSync(
+      home("agy"),
+      `#!/bin/sh\nprintf "%s\\n" "$PEER" "\${ANTIGRAVITY_HOME-unset}" "\${PASEO_MULTI_ACCOUNT_AGY_DIR-unset}" "$@"\n`,
+      { mode: 0o700 },
+    );
+    const { open } = start(configured(), agy, codex);
+    const added = await open({ provider: "antigravity", env: peer, metadata: { antigravityAccount: "2" } });
+    expect(added?.wrap).toBeUndefined();
+    expect(added?.env.SSH_CONNECTION).toBeTruthy();
+    expect(added?.env.ANTIGRAVITY_HOME).toBe(home(".gemini2", "antigravity-cli"));
+    const output = `present\nunset\nunset\n--gemini_dir=${home(".gemini2")}\n`;
+    expect(run(agy, added?.env ?? {})).toBe(`${output}acp\n`);
+    expect(run([...agy.slice(0, -1), "-p", "/usage"], added?.env ?? {})).toBe(`${output}-p\n/usage\n`);
+    const primary = await open({ provider: "antigravity", env: { ...added?.env } });
+    expect(primary?.env).toEqual(peer);
+    expect(run(agy, primary?.env ?? {})).toBe("present\nunset\nunset\nacp\n");
+  });
+
+  it("preserves Codex path overrides inside another plugin's prefix and removes only its own contribution on primary", async () => {
+    const rule = "skills/.system/example";
+    writeFileSync(home(".codex", "config.toml"), `[[skills.config]]\npath = "${home(".codex", rule)}"\nenabled = false\n`);
+    writeFileSync(home("codex"), `#!/bin/sh\nprintf "%s\\n" "$PEER" "\${CODEX_HOME-unset}" "$@"\n`, { mode: 0o700 });
+    const { open } = start(configured(), agy, codex);
+    const added = await open({ provider: "codex", env: peer, metadata: { codexAccount: "2" } });
+    expect(added?.wrap).toBeUndefined();
+    expect(added?.env.CODEX_SQLITE_HOME).toBe(home(".codex"));
+    const command = [...codex, "app-server"];
+    expect(
+      run(command, added?.env ?? {})
+        .trim()
+        .split("\n"),
+    ).toEqual(["present", home(".codex2"), "-c", expect.stringContaining(home(".codex2", rule)), "app-server"]);
+    const primary = await open({ provider: "codex", env: { ...added?.env } });
+    expect(primary?.env).toEqual(peer);
+    expect(run(command, primary?.env ?? {})).toBe("present\nunset\napp-server\n");
   });
 });
 

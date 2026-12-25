@@ -65,6 +65,21 @@ Labels and metric order sync across devices and apply to all accounts sharing a 
 
 Antigravity refresh stays manual. Each `/usage` call contacts Google, and Paseo documents that the CLI maintainers request user-initiated checks.
 
+### Shared provider commands
+
+On Linux with Node.js 22.18 or newer on the daemon’s `PATH`, Multi Account and [KDE Agent Scopes](https://github.com/hypnotox/paseo-kde-agent-scopes) can share one provider command per harness. This keeps Antigravity subagent tracking available on added accounts and lets both plugins apply their launch settings without taking Paseo’s launch wrapper. Each plugin works independently.
+
+From either plugin’s installed directory (`paseo plugin ls`), run once for the providers you use. Omit either provider to configure just the other.
+
+```bash
+node node_modules/paseo-plugin-core/dist/setup-launch.js install codex antigravity
+paseo daemon reload
+```
+
+The installer targets the default daemon home. For a different home, add `--home <path>` to both commands. Custom commands are left alone. To switch from the [dedicated Antigravity command](#antigravity-subagents-on-added-accounts), first save its value and remove only `agents.providers.antigravity.command` in the daemon’s `config.json`. Check that the daemon’s `PATH` resolves the intended `agy` before switching.
+
+Reopen sessions to pick up the change. You can enable or disable either plugin without changing the commands again. To restore the defaults when no plugin needs them, run the same setup command with `remove` in place of `install`, then reload the daemon.
+
 ### Antigravity subagents on added accounts
 
 Paseo 0.22.4 skips subagent tracking when a plugin wraps the session command. On Linux, you can opt into a dedicated provider command instead. It points Paseo’s transcript reader and quota checks at the selected account’s `antigravity-cli/` directory. Keep `brain/` mirrored to retain access to transcripts when moving between accounts. Another plugin adding a launch wrap will still prevent tracking.
@@ -111,7 +126,7 @@ The launch maps explicit settings for inline hooks in the shared `config.toml` a
 
 ## How accounts are kept apart
 
-When an agent opens, Multi Account can host other plugins’ modules in the [shared runtime](https://github.com/hypnotox/paseo-plugin-core/blob/v0.4.0/runtime.md). Multi Account keeps login selection, launch settings and usage reports out of shared hooks and runtime checkpoints. It can select the recorded account even when the runtime is unavailable.
+When an agent opens, Multi Account can host other plugins’ modules in the [shared runtime](https://github.com/hypnotox/paseo-plugin-core/blob/v0.5.0/runtime.md). Multi Account keeps login selection, launch settings and usage reports out of shared hooks and runtime checkpoints. It can select the recorded account even when the runtime is unavailable.
 
 - **Claude:** a session on an added account starts with `CLAUDE_CONFIG_DIR` set to the account's directory.
 - **Antigravity:** a session on an added account starts as `agy --gemini_dir=<directory>` with `SSH_CONNECTION` set to `127.0.0.1 0 127.0.0.1 0`. The OS keyring holds only account 1's login, and with an SSH variable set `agy` signs in from a token file in its data directory instead. Shell commands of such a session inherit the variable, so a tool that behaves differently over SSH does so there.
