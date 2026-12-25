@@ -1,4 +1,4 @@
-import type { PluginHostProps } from "@getpaseo/plugin/client";
+import { type PluginHostProps, useHosts } from "@getpaseo/plugin/client";
 import { Icon, TextInput } from "@getpaseo/plugin/client/ui";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
@@ -36,6 +36,14 @@ export function useNow(intervalMs = 15_000): number {
     return () => clearInterval(timer);
   }, [intervalMs]);
   return now;
+}
+
+/** Returns the active host's display label when more than one host is configured, else null. */
+export function useHostLabel(host: PluginHostProps["host"]): string | null {
+  const hosts = useHosts();
+  if (hosts.length <= 1) return null;
+  const label = (hosts.find((entry) => entry.serverId === host.id)?.label ?? host.label).trim();
+  return label || null;
 }
 
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";

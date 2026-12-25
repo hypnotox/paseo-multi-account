@@ -1,4 +1,6 @@
-import type { Reading } from "../shared/usage.ts";
+import { type AccountSettings, DEFAULT_SETTINGS } from "../shared/accounts.ts";
+import { managedSlotNumbers, visibleUsage } from "../shared/reconcile.ts";
+import { arrange, defaultPins, type Reading, type Selection, type UsagePinSettings } from "../shared/usage.ts";
 
 type ListUsageRpc = (input: Record<string, never>) => Promise<Reading[]>;
 type RefreshUsageRpc = (input: { key?: string }) => Promise<Reading[]>;
@@ -213,5 +215,71 @@ export function createUsageStoreRegistry(options: UsageStoreRegistryOptions = {}
       }
       return store;
     },
+  };
+}
+
+export interface DeriveUsageViewInput {
+  readonly reports: readonly Reading[] | null;
+  readonly failed: boolean;
+  readonly errorMessage: string | null;
+  readonly providerEnabled: ReadonlyMap<string, boolean> | null;
+  readonly accountConfig: { readonly status: "loading" | "ready" | "invalid" | "error"; readonly values?: AccountSettings | null };
+  readonly pinConfig: {
+    readonly status: "loading" | "ready" | "invalid" | "error";
+    readonly values?: UsagePinSettings | null;
+    readonly saveError: string | null;
+  };
+}
+
+export interface DerivedUsageView {
+  readonly accounts: AccountSettings;
+  readonly overviewRows: Reading[];
+  readonly rows: Reading[];
+  readonly pins: Selection[];
+  readonly allPins: Selection[];
+  readonly order: string[];
+  readonly loading: boolean;
+  readonly usageError: string | null;
+  readonly configError: string | null;
+}
+
+/**
+ * Projects raw host usage reports + host settings + Paseo provider visibility into the view shared
+ * by the sidebar summary and Accounts screen. Treats loading account/pin settings as loading so
+ * cached host readings never briefly flash with default accounts or unpinned rows.
+ */
+export function deriveUsageView({
+  reports,
+  failed,
+  errorMessage,
+  providerEnabled,
+  accountConfig,
+  pinConfig,
+}: DeriveUsageViewInput): DerivedUsageView {
+  const accounts: AccountSettings = accountConfig.status === "ready" && accountConfig.values ? accountConfig.values : DEFAULT_SETTINGS;
+  const settingsLoading = accountConfig.status === "loading" || pinConfig.status === "loading";
+  const savedPins = pinConfig.status === "ready" && pinConfig.values ? pinConfig.values.pins : null;
+  const baseReports = reports ?? [];
+  const annotatedReports = failed ? baseReports.map((r) => ({ ...r, stale: true })) : baseReports;
+  const rows = arrange(annotatedReports, savedPins, managedSlotNumbers(accounts));
+  const allPins = savedPins ?? defaultPins(rows);
+  const order = pinConfig.status === "ready" && pinConfig.values ? pinConfig.values.order : [];
+  const loading = settingsLoading || providerEnabled === null || (reports === null && !failed);
+  const usageError = failed ? (errorMessage ?? "Usage unavailable") : null;
+  const configError =
+    pinConfig.status === "invalid" || pinConfig.status === "error" ? "Cannot load shared pins" : (pinConfig.saveError ?? null);
+  const visible =
+    settingsLoading || providerEnabled === null ? { rows: [], pins: [] } : visibleUsage(rows, allPins, providerEnabled, accounts);
+
+  return {
+    accounts,
+    overviewRows: rows,
+    rows: visible.rows,
+    pins: visible.pins,
+    allPins,
+    order,
+    loading,
+    usageError,
+    configError,
   };
 }

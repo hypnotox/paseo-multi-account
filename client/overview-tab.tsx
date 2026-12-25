@@ -76,6 +76,7 @@ function CardRefreshButton({
 /** Unified card for a managed Claude, Antigravity or Codex account: identity, usage meters, notices, and actions. */
 function ManagedAccountCard({
   theme,
+  hostLabel,
   provider,
   account,
   details,
@@ -93,6 +94,7 @@ function ManagedAccountCard({
   onRefresh,
 }: {
   theme: Theme;
+  hostLabel: string | null;
   provider: Provider;
   account: Account;
   details: AccountDetails | null;
@@ -222,7 +224,7 @@ function ManagedAccountCard({
       {signInNotice ? (
         <Notice theme={theme} color={c.statusWarning} icon="LogIn">
           <Text style={{ color: c.foreground, fontSize: 13 }}>
-            Sign this account in: run the command in a terminal on the host, then refresh.
+            Sign this account in: run the command in a terminal on {hostLabel ?? "the host"}, then refresh.
           </Text>
           <Text selectable style={{ color: c.foreground, fontSize: 12, fontFamily: MONOSPACE }}>
             {signInNotice}
@@ -298,6 +300,7 @@ function ManagedAccountCard({
 
 /** Usage-only card for unmanaged Paseo usage sources (e.g. OpenCode Go, Copilot, or extra Pi/OpenCode logins). */
 function UnmanagedUsageCard({
+  hostId,
   reading,
   settings,
   now,
@@ -306,6 +309,7 @@ function UnmanagedUsageCard({
   refreshing,
   onRefresh,
 }: {
+  hostId: string;
   reading: Reading;
   settings: AccountSettings;
   now: number;
@@ -329,7 +333,7 @@ function UnmanagedUsageCard({
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 15, paddingRight: 10, paddingTop: 10 }}>
-        {compact ? <ProviderIcon provider={reading.provider} size={16} color={c.foreground} /> : null}
+        {compact ? <ProviderIcon provider={reading.provider} hostId={hostId} size={16} color={c.foreground} /> : null}
         <Text
           numberOfLines={1}
           style={{ color: readingColor(reading, settings) ?? c.foreground, fontSize: 14, fontWeight: "600", flexShrink: 1, minWidth: 0 }}
@@ -372,6 +376,7 @@ function UnmanagedUsageCard({
 function ManagedProviderSectionBody({
   theme,
   hostId,
+  hostLabel,
   section,
   settings,
   setProviderEnabled,
@@ -389,6 +394,7 @@ function ManagedProviderSectionBody({
 }: {
   theme: Theme;
   hostId: string;
+  hostLabel: string | null;
   section: ManagedOverviewSection;
   settings: AccountSettings;
   setProviderEnabled(value: boolean): Promise<string | null>;
@@ -447,6 +453,7 @@ function ManagedProviderSectionBody({
             <View key={account.id} style={{ width: twoColumns ? columnWidth : "100%", flexGrow: 1 }}>
               <ManagedAccountCard
                 theme={theme}
+                hostLabel={hostLabel}
                 provider={provider}
                 account={account}
                 details={details?.[account.id] ?? null}
@@ -470,6 +477,7 @@ function ManagedProviderSectionBody({
         {section.extraReadings.map((reading) => (
           <View key={reading.key} style={{ width: twoColumns ? columnWidth : "100%", flexGrow: 1 }}>
             <UnmanagedUsageCard
+              hostId={hostId}
               reading={reading}
               settings={settings}
               now={now}
@@ -492,6 +500,7 @@ function ManagedProviderSectionBody({
         <EditAccountDialog
           key={editing.id}
           theme={theme}
+          hostLabel={hostLabel}
           provider={provider}
           account={editing}
           settings={settings}
@@ -507,6 +516,7 @@ function ManagedProviderSectionBody({
 }
 
 function ProviderHeader({
+  hostId,
   section,
   theme,
   settings,
@@ -515,6 +525,7 @@ function ProviderHeader({
   onAdd,
   compact,
 }: {
+  hostId: string;
   section: OverviewSection;
   theme: Theme;
   settings: AccountSettings;
@@ -536,7 +547,12 @@ function ProviderHeader({
     );
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      <ProviderIcon provider={paseoProviderId(section.provider)} size={18} color={color ? COLORS[color].hex : c.foreground} />
+      <ProviderIcon
+        provider={paseoProviderId(section.provider)}
+        hostId={hostId}
+        size={18}
+        color={color ? COLORS[color].hex : c.foreground}
+      />
       <Text
         accessibilityRole="header"
         style={{ color: color ? COLORS[color].hex : c.foreground, fontSize: 17, fontWeight: "600", flexShrink: 1 }}
@@ -586,6 +602,7 @@ function ProviderHeader({
 export function OverviewTab({
   theme,
   hostId,
+  hostLabel,
   sections,
   settings,
   toggling,
@@ -601,6 +618,7 @@ export function OverviewTab({
 }: {
   theme: Theme;
   hostId: string;
+  hostLabel: string | null;
   sections: readonly OverviewSection[];
   settings: AccountSettings;
   toggling: Readonly<Partial<Record<string, boolean>>>;
@@ -637,6 +655,7 @@ export function OverviewTab({
         return (
           <View key={section.provider} style={{ width: twoColumns && count <= 1 ? columnWidth : "100%", flexGrow: 1, gap: 10 }}>
             <ProviderHeader
+              hostId={hostId}
               theme={theme}
               settings={settings}
               section={section}
@@ -651,6 +670,7 @@ export function OverviewTab({
               <ManagedProviderSectionBody
                 theme={theme}
                 hostId={hostId}
+                hostLabel={hostLabel}
                 section={section}
                 settings={settings}
                 setProviderEnabled={toggle}
@@ -671,6 +691,7 @@ export function OverviewTab({
                 {section.readings.map((reading) => (
                   <View key={reading.key} style={{ width: twoColumns ? columnWidth : "100%", flexGrow: 1 }}>
                     <UnmanagedUsageCard
+                      hostId={hostId}
                       reading={reading}
                       settings={settings}
                       now={now}
@@ -690,6 +711,7 @@ export function OverviewTab({
         <AddAccountDialog
           key={newAccount(settings, adding).id}
           theme={theme}
+          hostLabel={hostLabel}
           provider={adding}
           settings={settings}
           saving={saving}

@@ -7,7 +7,7 @@ import { readingColor, readingDisplayName } from "../shared/reconcile";
 import { groups, type Reading, sidebarSettings, syncAge } from "../shared/usage";
 import { labelsFor, metricLabel, type SourceLabels } from "../shared/usage-display";
 import { ACCOUNTS_SCREEN } from "./accounts-screen";
-import { type Colors, usageToneColor, useHighlight, useNow } from "./ui";
+import { type Colors, usageToneColor, useHighlight, useHostLabel, useNow } from "./ui";
 import { useUsageDisplay } from "./usage-labels";
 import { useRefreshWithToast, useUsage } from "./usage-store";
 
@@ -26,12 +26,14 @@ function accountAccessibilityLabel(account: AccountWithAge, settings: AccountSet
 
 /** Shared provider icon, coloured `#N` identifier, and horizontally scrollable metric readings strip. */
 function AccountMetricsStrip({
+  hostId,
   account,
   accountSettings,
   colors: c,
   muted,
   lineHeight,
 }: {
+  hostId: string;
   account: AccountWithAge;
   accountSettings: AccountSettings;
   colors: Colors;
@@ -43,7 +45,7 @@ function AccountMetricsStrip({
   return (
     <>
       <View style={{ width: 20, height: lineHeight, justifyContent: "center" }}>
-        <ProviderIcon provider={account.provider} size={14} color={c.foreground} />
+        <ProviderIcon provider={account.provider} hostId={hostId} size={14} color={c.foreground} />
       </View>
       <Text
         style={{
@@ -81,6 +83,7 @@ function AccountMetricsStrip({
 }
 
 function DesktopAccountRow({
+  hostId,
   account,
   accountSettings,
   colors: c,
@@ -89,6 +92,7 @@ function DesktopAccountRow({
   onOpen,
   onRefresh,
 }: {
+  hostId: string;
   account: AccountWithAge;
   accountSettings: AccountSettings;
   colors: Colors;
@@ -130,7 +134,7 @@ function DesktopAccountRow({
           opacity: pressed ? 0.65 : 1,
         })}
       >
-        <AccountMetricsStrip account={account} accountSettings={accountSettings} colors={c} muted={muted} lineHeight={22} />
+        <AccountMetricsStrip hostId={hostId} account={account} accountSettings={accountSettings} colors={c} muted={muted} lineHeight={22} />
       </Pressable>
 
       <Pressable
@@ -177,7 +181,13 @@ function DesktopAccountRow({
 }
 
 /** Mounted only while the sidebar usage panel is expanded so collapsed sidebars do zero background polling. */
-function SidebarUsageSummary({ theme: { colors: c }, host, openScreen, layout }: PluginSidebarItemProps) {
+function SidebarUsageSummary({
+  theme: { colors: c },
+  host,
+  hostLabel,
+  openScreen,
+  layout,
+}: PluginSidebarItemProps & { hostLabel: string | null }) {
   const { height } = useWindowDimensions();
   const { accounts, rows, pins, order, loading, usageError, configError, refreshingKeys, refreshingAll, refreshAccount } = useUsage(
     host.id,
@@ -203,7 +213,13 @@ function SidebarUsageSummary({ theme: { colors: c }, host, openScreen, layout }:
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={["Open accounts and usage", statusMessage, ...description].filter(Boolean).join(". ")}
+        accessibilityLabel={[
+          hostLabel ? `Open accounts and usage for ${hostLabel}` : "Open accounts and usage",
+          statusMessage,
+          ...description,
+        ]
+          .filter(Boolean)
+          .join(". ")}
         onPress={providers.length ? openOverview : openSidebarConfig}
         style={({ pressed }) => ({
           paddingVertical: 6,
@@ -222,6 +238,7 @@ function SidebarUsageSummary({ theme: { colors: c }, host, openScreen, layout }:
             {group.map((account) => (
               <View key={account.key} style={{ flexDirection: "row", alignItems: "center" }}>
                 <AccountMetricsStrip
+                  hostId={host.id}
                   account={account}
                   accountSettings={accounts}
                   colors={c}
@@ -257,7 +274,13 @@ function SidebarUsageSummary({ theme: { colors: c }, host, openScreen, layout }:
           <Pressable
             {...fallbackHighlight.events}
             accessibilityRole="button"
-            accessibilityLabel={statusMessage ? `Open accounts. ${statusMessage}` : "Choose usage pins"}
+            accessibilityLabel={
+              statusMessage
+                ? `${hostLabel ? `Open accounts for ${hostLabel}` : "Open accounts"}. ${statusMessage}`
+                : hostLabel
+                  ? `Choose usage pins for ${hostLabel}`
+                  : "Choose usage pins"
+            }
             onPress={statusMessage ? openOverview : openSidebarConfig}
             style={({ pressed }) => ({
               paddingVertical: 5,
@@ -274,6 +297,7 @@ function SidebarUsageSummary({ theme: { colors: c }, host, openScreen, layout }:
             {group.map((account) => (
               <DesktopAccountRow
                 key={account.key}
+                hostId={host.id}
                 account={account}
                 accountSettings={accounts}
                 colors={c}
@@ -299,6 +323,7 @@ function SidebarUsageSummary({ theme: { colors: c }, host, openScreen, layout }:
 function AccountsSidebarWidget(props: PluginSidebarItemProps) {
   const { theme, currentScreen, openScreen, layout } = props;
   const { colors: c } = theme;
+  const hostLabel = useHostLabel(props.host);
   const sidebarConfig = useSettings(sidebarSettings);
   const [fallbackOpen, setFallbackOpen] = useState(true);
   const [optimisticOpen, setOptimisticOpen] = useState<boolean | null>(null);
@@ -344,17 +369,28 @@ function AccountsSidebarWidget(props: PluginSidebarItemProps) {
     </Pressable>
   );
 
+  const trailing = hostLabel ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      <Text numberOfLines={1} style={{ color: c.foregroundMuted, fontSize: 11, maxWidth: 110 }}>
+        {hostLabel}
+      </Text>
+      {chevron}
+    </View>
+  ) : (
+    chevron
+  );
+
   const row = (
     <SidebarRow
       icon="Users"
       label="Accounts"
       active={currentScreen?.screenId === ACCOUNTS_SCREEN}
       onPress={() => openScreen({ screenId: ACCOUNTS_SCREEN })}
-      trailing={chevron}
+      trailing={trailing}
     />
   );
 
-  const summary = isOpen ? <SidebarUsageSummary {...props} /> : null;
+  const summary = isOpen ? <SidebarUsageSummary {...props} hostLabel={hostLabel} /> : null;
 
   return (
     <View style={{ gap: isOpen ? 2 : 0 }}>

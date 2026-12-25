@@ -137,6 +137,7 @@ function DialogActions({ children }: { children: ReactNode }) {
 
 interface AddAccountDialogProps {
   theme: Theme;
+  hostLabel?: string | null;
   provider: Provider;
   settings: AccountSettings;
   /** A save of the settings is running. */
@@ -147,7 +148,7 @@ interface AddAccountDialogProps {
 }
 
 /** The label and directory of the provider's next account. */
-export function AddAccountDialog({ theme, provider, settings, saving, save, onClose }: AddAccountDialogProps) {
+export function AddAccountDialog({ theme, hostLabel, provider, settings, saving, save, onClose }: AddAccountDialogProps) {
   const readPins = useRpc(pinSettingsRpc.read);
   const writePins = useRpc(pinSettingsRpc.write);
   const proposal = newAccount(settings, provider);
@@ -200,7 +201,7 @@ export function AddAccountDialog({ theme, provider, settings, saving, save, onCl
             setDir(text);
             setError(null);
           }}
-          hint={`Where account ${proposal.id} keeps its login on the host.`}
+          hint={`Where account ${proposal.id} keeps its login on ${hostLabel ?? "the host"}.`}
           monospace
         />
         <ErrorText theme={theme} error={error} />
@@ -222,6 +223,7 @@ export function AddAccountDialog({ theme, provider, settings, saving, save, onCl
 
 interface EditAccountDialogProps {
   theme: Theme;
+  hostLabel?: string | null;
   provider: Provider;
   account: Account;
   settings: AccountSettings;
@@ -237,6 +239,7 @@ interface EditAccountDialogProps {
 /** An account's label, colour and enabled state, and the removal (with optional cleanup) of an added account. */
 export function EditAccountDialog({
   theme,
+  hostLabel,
   provider,
   account,
   settings,
@@ -385,12 +388,12 @@ export function EditAccountDialog({
             <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}>
               Remove account {account.id}? Sessions recorded on it stay in Paseo and continue on the default account.
               {reenablePrimary ? ` Account ${PRIMARY_ACCOUNT} will be re-enabled as the default.` : ""}
-              {blocked ? ` Its directory ${account.dir} conflicts with another account and will stay on disk.` : ""}
+              {blocked ? ` Its directory ${account.dir} conflicts with another account and will stay on ${hostLabel ?? "disk"}.` : ""}
             </Text>
             {blocked ? null : (
               <Checkbox
                 theme={theme}
-                label={`Also delete ${account.dir} on disk`}
+                label={`Also delete ${account.dir} on ${hostLabel ?? "disk"}`}
                 hint={`Deletes its login, caches and symlinks. Account ${PRIMARY_ACCOUNT}'s shared configuration and conversations stay untouched.`}
                 value={deleteDirectory}
                 disabled={pending}

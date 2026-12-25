@@ -98,6 +98,7 @@ function MetricChip({
 }
 
 function ConfigureCard({
+  hostId,
   row,
   labels,
   metricOrder,
@@ -113,6 +114,7 @@ function ConfigureCard({
   onMove,
   onSelect,
 }: {
+  hostId: string;
   row: Reading;
   labels: SourceLabels;
   metricOrder: readonly string[];
@@ -152,7 +154,7 @@ function ConfigureCard({
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8, width: wide ? 280 : "100%" }}>
-        <ProviderIcon provider={row.provider} size={16} color={c.foreground} />
+        <ProviderIcon provider={row.provider} hostId={hostId} size={16} color={c.foreground} />
         {dotColor ? <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dotColor }} /> : null}
         <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 8 }}>
           <Text style={{ color: c.foreground, fontSize: 14, fontWeight: "600" }} numberOfLines={1}>
@@ -190,6 +192,7 @@ function ConfigureCard({
 
 /** Configures which metrics appear in the sidebar usage panel and the synced account order. */
 export function ConfigureTab({
+  hostId,
   accounts,
   accountSettings,
   offlineKeys,
@@ -200,6 +203,7 @@ export function ConfigureTab({
   onMove,
   onSelect,
 }: {
+  hostId: string;
   accounts: readonly Reading[];
   accountSettings: AccountSettings;
   offlineKeys: ReadonlySet<string>;
@@ -222,6 +226,7 @@ export function ConfigureTab({
       {accounts.map((row, index) => (
         <ConfigureCard
           key={row.key}
+          hostId={hostId}
           row={row}
           labels={labelsFor(labels, row.provider)}
           metricOrder={metricOrderFor(metricOrders, row.provider)}

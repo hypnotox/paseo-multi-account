@@ -9,7 +9,7 @@ import { triggerAccountDetailsRefresh } from "./account-details";
 import type { SaveProvider } from "./account-dialogs";
 import { ConfigureTab } from "./configure-tab";
 import { OverviewTab } from "./overview-tab";
-import { Button, type Colors, Notice, useHighlight, useNow } from "./ui";
+import { Button, type Colors, Notice, useHighlight, useHostLabel, useNow } from "./ui";
 import { useRefreshWithToast, useUsage } from "./usage-store";
 
 export const ACCOUNTS_SCREEN = "accounts";
@@ -47,6 +47,7 @@ function TabButton({ label, selected, colors: c, onPress }: { label: string; sel
 export function AccountsScreen({ theme, host, layout, params }: PluginScreenProps) {
   const { colors: c } = theme;
   const toast = useToast();
+  const hostLabel = useHostLabel(host);
   const [tab, setTab] = useState<TabId>(() => tabFromParam(params.tab));
   const refreshHover = useHighlight();
   const now = useNow(15_000);
@@ -171,7 +172,7 @@ export function AccountsScreen({ theme, host, layout, params }: PluginScreenProp
       </View>
 
       <ScrollView
-        key={tab}
+        key={`${host.id}:${tab}`}
         style={{ flex: 1, alignSelf: "center", width: "100%", maxWidth: 1040 }}
         contentContainerStyle={{ gap: 18, paddingTop: 4, paddingBottom: padding + 8 }}
       >
@@ -204,6 +205,7 @@ export function AccountsScreen({ theme, host, layout, params }: PluginScreenProp
           <OverviewTab
             theme={theme}
             hostId={host.id}
+            hostLabel={hostLabel}
             sections={sections}
             settings={accounts}
             toggling={providerState.toggling}
@@ -231,6 +233,7 @@ export function AccountsScreen({ theme, host, layout, params }: PluginScreenProp
           <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>Loading usage…</Text>
         ) : pinConfig.status === "ready" ? (
           <ConfigureTab
+            hostId={host.id}
             accounts={configAccounts}
             accountSettings={accounts}
             offlineKeys={offlineKeys}
@@ -250,8 +253,6 @@ export function AccountsScreen({ theme, host, layout, params }: PluginScreenProp
               <Button theme={theme} label="Reset sidebar pins" variant="danger" onPress={() => void pinConfig.reset()} />
             </View>
           </Notice>
-        ) : pinConfig.status === "loading" ? (
-          <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>Loading settings…</Text>
         ) : null}
       </ScrollView>
     </View>

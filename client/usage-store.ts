@@ -2,18 +2,10 @@ import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type AccountSettings, accountSettings, accountsOf, DEFAULT_SETTINGS, PROVIDERS } from "../shared/accounts";
-import { managedSlotNumbers, readingDisplayName, visibleUsage } from "../shared/reconcile";
-import {
-  ACCOUNT_UNAVAILABLE_ERROR,
-  arrange,
-  defaultPins,
-  listUsageRpc,
-  type Reading,
-  refreshUsageRpc,
-  usagePinSettings,
-} from "../shared/usage";
+import { readingDisplayName } from "../shared/reconcile";
+import { ACCOUNT_UNAVAILABLE_ERROR, listUsageRpc, type Reading, refreshUsageRpc, usagePinSettings } from "../shared/usage";
 import { useProviderEnabled } from "./provider-enabled";
-import { createUsageStoreRegistry } from "./usage-store-core";
+import { createUsageStoreRegistry, deriveUsageView } from "./usage-store-core";
 
 const registry = createUsageStoreRegistry();
 
@@ -86,32 +78,27 @@ export function useUsage(hostId: string) {
     }
   }, [hostId, signature]);
 
-  const savedPins = pinConfig.status === "ready" ? pinConfig.values.pins : null;
-  const baseReports = hostUsage.reports ?? [];
-  const annotatedReports = hostUsage.failed ? baseReports.map((r) => ({ ...r, stale: true })) : baseReports;
-  const rows = arrange(annotatedReports, savedPins, managedSlotNumbers(accounts));
-  const allPins = savedPins ?? defaultPins(rows);
-  const order = pinConfig.status === "ready" ? pinConfig.values.order : [];
-  const loading = providerState.enabled === null || (hostUsage.reports === null && !hostUsage.failed);
-  const usageError = hostUsage.failed ? (hostUsage.errorMessage ?? "Usage unavailable") : null;
-  const configError =
-    pinConfig.status === "invalid" || pinConfig.status === "error" ? "Cannot load shared pins" : (pinConfig.saveError ?? null);
-
-  const visible = providerState.enabled === null ? { rows: [], pins: [] } : visibleUsage(rows, allPins, providerState.enabled, accounts);
+  const view = deriveUsageView({
+    reports: hostUsage.reports,
+    failed: hostUsage.failed,
+    errorMessage: hostUsage.errorMessage,
+    providerEnabled: providerState.enabled,
+    accountConfig: {
+      status: accountConfig.status,
+      values: accountConfig.status === "ready" ? accountConfig.values : null,
+    },
+    pinConfig: {
+      status: pinConfig.status,
+      values: pinConfig.status === "ready" ? pinConfig.values : null,
+      saveError: pinConfig.saveError ?? null,
+    },
+  });
 
   return {
     pinConfig,
     accountConfig,
-    accounts,
     providerState,
-    overviewRows: rows,
-    rows: visible.rows,
-    pins: visible.pins,
-    allPins,
-    order,
-    loading,
-    usageError,
-    configError,
+    ...view,
     refreshingKeys: hostUsage.refreshingKeys,
     refreshingAll: hostUsage.refreshingAll,
     refreshAccount: hostUsage.refreshAccount,
