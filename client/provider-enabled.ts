@@ -1,4 +1,5 @@
 import { usePaseo } from "@getpaseo/plugin/client";
+import { errorMessage } from "paseo-plugin-core";
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { type ProviderSnapshot, type ProviderWatcher, watchProviders } from "./provider-watch";
 
@@ -94,7 +95,7 @@ export function useProviderEnabled(): ProviderEnabledState {
         getProviderStore(paseo).applyLocal(provider, committed);
         return null;
       } catch (err) {
-        return err instanceof Error ? err.message : String(err);
+        return errorMessage(err);
       } finally {
         setToggling((prev) => {
           const next = { ...prev };

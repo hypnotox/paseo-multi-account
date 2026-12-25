@@ -6,6 +6,7 @@ An added account shares the first account's configuration, plugins, skills and c
 
 ## Requirements
 
+- Paseo Git installation and updates need **npm** on the daemon host and access to GitHub. Paseo installs the pinned [paseo-plugin-core](https://github.com/hypnotox/paseo-plugin-core) library automatically. For a local path install, run `npm ci` in the checkout first.
 - **Paseo 0.22.4+** with `pluginsEnabled` and `paseo` reachable by the daemon (via `PASEO_CLI` or `PATH`) for usage reports and refreshes.
 - **Claude Code** (`claude`) for Claude accounts, **Antigravity's CLI** (`agy`) for Antigravity accounts, **Codex CLI** (`codex`) for Codex accounts, each on the daemon's `PATH`.
 - **Python 3.11+** as `python3` on the daemon’s `PATH` for Codex path overrides. Without it, added accounts still launch with the file links alone.
@@ -124,7 +125,7 @@ With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), a handoff
 ## Development
 
 ```bash
-npm install
+npm ci
 npm run check
 ```
 

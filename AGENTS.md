@@ -31,7 +31,7 @@ Split across two domains (Accounts and Usage) plus a thin reconciliation/integra
 - Do not edit `server/vendor/`; rerun `scripts/vendor-paseo-usage.sh`. The copies are excluded from Biome and knip and carry `// @ts-nocheck`.
 - The plugin id stays `multi-account` and the metadata keys stay `claudeAccount`, `antigravityAccount` and `codexAccount`: settings, each app's consent and existing sessions depend on them.
 - Probe Paseo behaviour only with a throwaway daemon home or throwaway agents, never by installing, reloading or reconfiguring the user's live plugin or daemon without the user's approval.
-- Server code must run under Node's type stripping (no enums or parameter properties). Source files (`index.*`, `server/`, `client/`, `shared/`) may not import `@getpaseo/client` or `@getpaseo/protocol`, not even types; Paseo's Git plugin bundler resolves only `@getpaseo/plugin/*` and `zod` (derive SDK types from `PluginClientContext` and validate CLI JSON with Zod at the boundary).
+- Server code must run under Node's type stripping (no enums or parameter properties). Source files (`index.*`, `server/`, `client/`, `shared/`) may not import `@getpaseo/client` or `@getpaseo/protocol`, not even types; derive SDK types from `PluginClientContext` and validate CLI JSON with Zod at the boundary.
 - Never commit machine-specific absolute paths. Docs describe how the plugin and Paseo behave in general; do not record anyone's local setup or run logs.
 - Use Conventional Commits with one concern per commit, through ordinary `git commit` with the existing Git identity and signing configuration.
 
@@ -47,7 +47,7 @@ Split across two domains (Accounts and Usage) plus a thin reconciliation/integra
 
 ## Commands and gates
 
-- `npm install`: development dependencies only; there is no lockfile. Development needs Node 22.18 or newer.
+- Run `npm ci` with Node 22.18 or newer. Keep the [core library](https://github.com/hypnotox/paseo-plugin-core) and reusable CI workflow pinned to the same commit. Commit the lockfile with dependency changes.
 - `npm run check`: formatting, lint, types, dead code and tests; CI runs the same. `npm run format` applies formatting and import order. Use `npx vitest run <file>` for narrow feedback.
 
 Before committing, review the full diff, then run `npm run check`.

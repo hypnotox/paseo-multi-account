@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import { predecessorOf, subscription } from "paseo-plugin-core";
 import { accountDirectories, removeAddedAccountDirectory } from "./server/account-directories.ts";
 import { antigravityHarness } from "./server/antigravity.ts";
 import { claudeHarness } from "./server/claude.ts";
@@ -31,8 +32,6 @@ import {
 import { listUsageRpc, refreshUsageRpc, usagePinSettings } from "./shared/usage.ts";
 import { usageDisplaySettings } from "./shared/usage-display.ts";
 
-// paseo-continuity's public metadata key on a handoff successor: the predecessor's agent id.
-const PREDECESSOR_KEY = "paseo-continuity.predecessor";
 const MAX_REMOVED_DIRS = 64;
 
 const warn = (message: string, cause?: unknown) => console.warn(`[multi-account] ${message}`, ...(cause === undefined ? [] : [cause]));
@@ -240,14 +239,22 @@ export default function contribute(server: PluginServerContext) {
     void mirrorAll(state.values).catch((err: unknown) => warn("could not mirror accounts after a settings change", err));
     for (const push of feeds) push(state.values);
   });
-  // Not async: a promise returned here would close the subscription as soon as it settles.
-  server.handle(accountSettingsFeed, (_input, { push, signal }) => {
-    const send = (values: AccountSettings) => void push(values);
-    feeds.add(send);
-    signal.addEventListener("abort", () => feeds.delete(send), { once: true });
-    if (latest) send(latest);
-    else void readSettings().then((values) => send(latest ?? values));
-  });
+  server.handle(accountSettingsFeed, (_input, { push, signal }) =>
+    subscription(signal, () => {
+      const send = (values: AccountSettings) => void push(values);
+      feeds.add(send);
+      if (latest) send(latest);
+      else
+        void readSettings()
+          .then((values) => {
+            if (!signal.aborted) send(latest ?? values);
+          })
+          .catch((error: unknown) => {
+            if (!signal.aborted && !latest) warn("could not load initial account settings", error);
+          });
+      return () => feeds.delete(send);
+    }),
+  );
 
   // Every open of a session (create, resume, reload) picks its login here. Paseo lets this hook
   // change env and wrap, but not metadata.
@@ -295,8 +302,8 @@ export default function contribute(server: PluginServerContext) {
 
     if (defaultAccount(values, provider) === null) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
     let inherited: string | null = null;
-    const predecessor = metadata[PREDECESSOR_KEY];
-    if (typeof predecessor === "string") {
+    const predecessor = predecessorOf({ metadata });
+    if (predecessor !== null) {
       try {
         const result = await paseo.agents.ref(predecessor).refresh();
         inherited = recordedAccount(result?.agent.metadata, provider);

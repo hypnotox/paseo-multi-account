@@ -77,13 +77,14 @@ function start(initial: AccountSettings, command?: readonly string[]) {
   let current = initial;
   let listener: ((state: unknown) => unknown) | null = null;
   const state = () => ({ status: "ready", revision: "1", values: current });
+  const read = vi.fn(async () => state());
   const server = {
     handle: (contract: { name: string }, handler: Handler) => handlers.set(contract.name, handler),
     registerSettings: (definition: { id: string }) => {
       registeredSettings.add(definition.id);
       if (definition.id === accountSettings.id) {
         return {
-          read: async () => state(),
+          read,
           subscribe: (next: (state: unknown) => unknown) => {
             listener = next;
             return () => {};
@@ -143,6 +144,7 @@ function start(initial: AccountSettings, command?: readonly string[]) {
     metadata,
     liveAgents,
     registeredSettings,
+    read,
     usageSources,
     handlers,
     setListBehavior(opts: { rejectBackgroundList?: boolean; listPageSize?: number }) {
@@ -431,6 +433,32 @@ describe("the settings", () => {
     await feed((values) => seen.push(values.claude.added.length));
     await change(configured());
     expect(seen).toEqual([0, 2]);
+  });
+
+  it("keeps streaming after a slow initial read fails behind a newer settings push", async () => {
+    const empty = accountSettings.schema.parse({});
+    const { read, handlers, change } = start(empty);
+    let rejectRead!: (error: Error) => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectRead = reject;
+        }),
+    );
+    const controller = new AbortController();
+    const seen: number[] = [];
+    const push = async (values: AccountSettings) => {
+      seen.push(values.claude.added.length);
+    };
+    const result = handlers.get(accountSettingsFeed.name)?.({} as never, { push, signal: controller.signal } as never);
+    const done = Promise.resolve(result).catch((error: unknown) => error);
+    await change(configured());
+    rejectRead(new Error("stale read"));
+    await settle();
+    await change(empty);
+    controller.abort();
+    expect(seen).toEqual([2, 0]);
+    expect(await done).toBeUndefined();
   });
 });
 

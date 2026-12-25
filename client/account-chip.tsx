@@ -1,5 +1,6 @@
 import { type PluginComposerItemProps, useComposer, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { errorMessage } from "paseo-plugin-core";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
@@ -44,7 +45,7 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
     setOpen(false);
     if (target.id === account.id) return;
     composer.setMetadata({ [ACCOUNT_KEY[provider]]: target.id }).catch((err: unknown) => {
-      toast.error(`Could not pick the account: ${err instanceof Error ? err.message : String(err)}`);
+      toast.error(`Could not pick the account: ${errorMessage(err)}`);
     });
   };
 

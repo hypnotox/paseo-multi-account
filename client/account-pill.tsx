@@ -8,6 +8,7 @@ import {
   useSettings,
 } from "@getpaseo/plugin/client";
 import { Icon, Loading, useToast } from "@getpaseo/plugin/client/ui";
+import { errorMessage } from "paseo-plugin-core";
 import { useState } from "react";
 import {
   ACCOUNT_KEY,
@@ -152,7 +153,7 @@ export function startPills(client: PluginClientContext): () => void {
       page = await client.paseo.agents.list({ page: { limit: 200, cursor } });
     }
   })().catch((err: unknown) => {
-    console.warn(`[multi-account] account pills unavailable: ${message(err)}`);
+    console.warn(`[multi-account] account pills unavailable: ${errorMessage(err)}`);
   });
 
   return () => {
@@ -164,8 +165,6 @@ export function startPills(client: PluginClientContext): () => void {
     agents.clear();
   };
 }
-
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /** The pill's popover: every account with its details; pressing another moves the session. */
 function AccountPopover(props: PluginButtonContentProps) {
@@ -204,7 +203,7 @@ function AccountPopover(props: PluginButtonContentProps) {
       props.close();
     })().catch((err: unknown) => {
       setSwitching(null);
-      toast.error(`Account switch failed: ${message(err)}`);
+      toast.error(`Account switch failed: ${errorMessage(err)}`);
     });
   };
 

@@ -1,4 +1,5 @@
 import { useRpc } from "@getpaseo/plugin/client";
+import { errorMessage } from "paseo-plugin-core";
 import { useCallback, useEffect, useState } from "react";
 import type { z } from "zod";
 import { type Account, accountInfoRpc, type Provider } from "../shared/accounts";
@@ -78,8 +79,6 @@ export function triggerAccountDetailsRefresh(hostId: string, provider: Provider)
   }
 }
 
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
 export interface AccountDetailsState {
   /** By account id; null before anything loaded for the current host and configured directories. */
   accounts: Accounts | null;
@@ -149,7 +148,7 @@ export function useAccountDetails(
           if (live) setState({ scopeKey, configured, accounts: loaded });
         },
         (err: unknown) => {
-          if (live) setError(errorText(err));
+          if (live) setError(errorMessage(err));
         },
       )
       .finally(() => {

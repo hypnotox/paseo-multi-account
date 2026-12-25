@@ -1,6 +1,7 @@
 import { settingsRpc } from "@getpaseo/plugin";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
+import { errorMessage } from "paseo-plugin-core";
 import { type ReactNode, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
@@ -39,8 +40,6 @@ export type SaveProvider = (next: ProviderSettingsInput) => Promise<string | nul
 const numberName = (id: string) => accountName({ id, label: null });
 
 const labelHint = (id: string) => `Shown instead of "${numberName(id)}". Up to ${LABEL_MAX_LENGTH} characters.`;
-const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
 function ColorPicker({ theme, value, onChange }: { theme: Theme; value: ColorName | undefined; onChange(color: ColorName): void }) {
   return (
     <View style={{ gap: 6 }}>
@@ -174,7 +173,7 @@ export function AddAccountDialog({ theme, provider, settings, saving, save, onCl
         });
         onClose(account);
       },
-      (err: unknown) => setError(errorText(err)),
+      (err: unknown) => setError(errorMessage(err)),
     );
   };
   return (
@@ -271,7 +270,7 @@ export function EditAccountDialog({
     setError(null);
     save(updateAccount(settings, provider, account.id, { label, color, disabled: !effectiveEnabled })).then(
       (message) => (message === null ? onClose() : setError(message)),
-      (err: unknown) => setError(errorText(err)),
+      (err: unknown) => setError(errorMessage(err)),
     );
   };
 
@@ -288,7 +287,7 @@ export function EditAccountDialog({
             setError(message);
           }
         },
-        (err: unknown) => setError(errorText(err)),
+        (err: unknown) => setError(errorMessage(err)),
       )
       .finally(() => setBusy(false));
   };
@@ -318,12 +317,12 @@ export function EditAccountDialog({
           const { removed } = await cleanup({ provider, accountId: account.id });
           toast.show(removed ? `${accountName(account)} removed and ${account.dir} deleted.` : `${accountName(account)} removed.`);
         } catch (err) {
-          toast.error(`${accountName(account)} removed, but ${account.dir} was kept: ${errorText(err)}`);
+          toast.error(`${accountName(account)} removed, but ${account.dir} was kept: ${errorMessage(err)}`);
         }
       }
       onClose();
     })()
-      .catch((err: unknown) => setError(errorText(err)))
+      .catch((err: unknown) => setError(errorMessage(err)))
       .finally(() => setBusy(false));
   };
 

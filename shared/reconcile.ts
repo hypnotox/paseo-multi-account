@@ -1,3 +1,4 @@
+import { errorMessage } from "paseo-plugin-core";
 import {
   type Account,
   type AccountSettings,
@@ -144,7 +145,7 @@ export async function pruneAccountPinsWithRetry({
     try {
       current = await read();
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      return { ok: false, error: errorMessage(err) };
     }
     if (current.status !== "ready") return { ok: false, error: current.error };
     const parsed = usagePinSettings.schema.safeParse(current.values);
@@ -159,7 +160,7 @@ export async function pruneAccountPinsWithRetry({
     try {
       written = await write({ revision: current.revision, values: next });
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      return { ok: false, error: errorMessage(err) };
     }
     if (written.status === "saved") return { ok: true };
     if (written.status === "invalid") return { ok: false, error: written.error };
