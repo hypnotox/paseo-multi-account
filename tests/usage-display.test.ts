@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { groups, usagePinSettings } from "../shared/usage.ts";
-import { editLabels, labelColumns, labelsFor, metricLabel, usageDisplaySettings } from "../shared/usage-display.ts";
+import { groups, metricOrderFor, moveInOrder, usagePinSettings } from "../shared/usage.ts";
+import { editDisplay, editLabels, labelColumns, labelsFor, metricLabel, usageDisplaySettings } from "../shared/usage-display.ts";
 
 const weekly = { id: "weekly", label: "7d", fullLabel: "Rolling week" };
 const balance = { id: "balance:credits", label: "cr", fullLabel: "Available funds" };
@@ -19,10 +19,10 @@ describe("usage column labels", () => {
   it("shares a trimmed override across accounts and surfaces, isolated by source and metric, and resets by clearing", () => {
     expect(usageDisplaySettings.id).toBe("display");
     expect(usageDisplaySettings.scope).toBe("host");
-    expect(usageDisplaySettings.schema.parse({})).toEqual({ labels: {} });
+    expect(usageDisplaySettings.schema.parse({})).toEqual({ labels: {}, metricOrders: {} });
     const initial = { codex: { weekly: "Week" }, "opencode-go": { monthly: "Month" } };
     const labels = editLabels(initial, "opencode-go", { weekly: "  Budget  ", "balance:credits": "Left" });
-    expect(usageDisplaySettings.schema.parse({ labels })).toEqual({ labels });
+    expect(usageDisplaySettings.schema.parse({ labels })).toEqual({ labels, metricOrders: {} });
     const go = labelsFor(labels, "opencode-go");
     expect(metricLabel(weekly, go)).toBe("Budget");
     expect(metricLabel({ ...weekly, label: "W", fullLabel: "Weekly limit" }, go, "sidebar")).toBe("Budget");
@@ -63,5 +63,36 @@ describe("usage column labels", () => {
       { provider: "codex", metrics: [weekly] },
     ];
     expect(labelColumns("codex", rows, pins ?? [], { monthly: "Month" })).toEqual([weekly, { id: "monthly", label: "monthly" }, balance]);
+  });
+});
+
+describe("per-source metric order", () => {
+  it("saves order alongside labels, and resets just the chosen source's order", () => {
+    const initial = usageDisplaySettings.schema.parse({
+      labels: { codex: { weekly: "Week" } },
+      metricOrders: { claude: ["weekly", "five_hour"] },
+    });
+    const order = moveInOrder(["weekly", balance.id], [], 1, -1);
+    const saved = usageDisplaySettings.schema.parse(editDisplay(initial, "codex", {}, order));
+    expect(metricOrderFor(saved.metricOrders, "codex")).toEqual([balance.id, "weekly"]);
+    expect(metricOrderFor(saved.metricOrders, "constructor")).toEqual([]);
+    expect(editDisplay(saved, "codex", {}, [])).toEqual(initial);
+    const renamed = editDisplay(saved, "codex", { weekly: "Budget" }, null);
+    expect(renamed.metricOrders).toEqual(saved.metricOrders);
+    expect(renamed.labels.codex).toEqual({ weekly: "Budget" });
+    expect(initial.labels.codex).toEqual({ weekly: "Week" });
+  });
+
+  it("retains a missing metric's position across moves and appends new metrics in default order", () => {
+    const saved = ["weekly", "daily", balance.id];
+    const moved = moveInOrder(["weekly", balance.id], saved, 0, 1);
+    expect(moved).toEqual([balance.id, "daily", "weekly"]);
+    const rows = [
+      { provider: "custom", metrics: [weekly, { id: "monthly", label: "Month" }] },
+      { provider: "custom", metrics: [balance, { id: "five_hour", label: "5h" }] },
+    ];
+    const columns = labelColumns("custom", rows, [], { daily: "Day" }, moved);
+    expect(columns.map((m) => m.id)).toEqual([balance.id, "daily", "weekly", "five_hour", "monthly"]);
+    expect(saved).toEqual(["weekly", "daily", balance.id]);
   });
 });

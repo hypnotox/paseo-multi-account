@@ -55,7 +55,9 @@ A provider shows no chip or pill when only account 1 is enabled and no running s
 The **Accounts** tab lists every harness Paseo reports, including those without usage data. Disabled harnesses stay at the bottom so you can turn them back on. The OpenCode Go switch controls OpenCode in Paseo. For a usage source with no matching harness, the switch only hides or shows its usage in this plugin.
 
 - **Palette:** choose a harness colour for the heading and accounts that inherit it. Existing saved colours stay in place. Choose **Edit → Use harness colour** on an account to make it follow the harness. New accounts inherit a configured harness colour; otherwise the plugin suggests a distinct colour.
-- **Tags:** enter one label per usage column, such as `5h` for OpenCode Go’s `Rolling`. The same label appears across accounts and devices in the plugin’s cards, pickers and sidebar. The setting follows the usage source, so logins grouped together by Paseo share labels. Clear the field to restore Paseo’s label, including its short form in the sidebar when available. Renaming a column leaves pins, order and reset times intact.
+- **Tags** lets you rename and reorder usage metrics. Use the up and down arrows to move a metric, then choose **Save**. For example, you can show weekly usage first for Codex and keep five-hour usage first for Claude. **Reset order** restores the default order for that harness. To rename a metric, enter a label such as `5h` for OpenCode Go’s `Rolling`. Clear the field to restore Paseo’s label, including its short form in the sidebar when available.
+
+Labels and metric order sync across devices and apply to all accounts sharing a usage source. Cards, pickers, sidebar chips and the sidebar summary follow that order for the metrics they show. New metrics appear at the end of a custom order. Changing the order leaves pins, account order and reset times intact.
 
 Antigravity refresh stays manual. Each `/usage` call contacts Google, and Paseo documents that the CLI maintainers request user-initiated checks.
 

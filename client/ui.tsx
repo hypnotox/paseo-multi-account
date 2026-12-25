@@ -106,6 +106,86 @@ export function Notice({ theme, color, icon, children }: { theme: Theme; color: 
   );
 }
 
+function MoveButton({
+  colors: c,
+  step,
+  label,
+  edge,
+  disabled,
+  compact,
+  onPress,
+}: {
+  colors: Colors;
+  step: -1 | 1;
+  label: string;
+  edge: boolean;
+  disabled: boolean;
+  compact: boolean;
+  onPress: () => void;
+}) {
+  const { active, events } = useHighlight();
+  const earlier = step === -1;
+  const size = compact ? 34 : 28;
+  return (
+    <Pressable
+      {...events}
+      accessibilityRole="button"
+      accessibilityLabel={`Move ${label} ${earlier ? "earlier" : "later"}`}
+      accessibilityState={{ disabled: edge || disabled }}
+      disabled={edge || disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        width: size,
+        height: size,
+        justifyContent: "center",
+        alignItems: "center",
+        borderRadius: 7,
+        borderWidth: 1,
+        borderColor: !edge && (active || pressed) ? c.foregroundMuted : c.border,
+        backgroundColor: !edge && (active || pressed) ? c.surface2 : "transparent",
+        opacity: edge ? 0.35 : 1,
+      })}
+    >
+      <Icon name={earlier ? "ArrowUp" : "ArrowDown"} size={14} color={active ? c.foreground : c.foregroundMuted} />
+    </Pressable>
+  );
+}
+
+export function MoveButtons({
+  colors,
+  label,
+  first,
+  last,
+  disabled,
+  compact,
+  onMove,
+}: {
+  colors: Colors;
+  label: string;
+  first: boolean;
+  last: boolean;
+  disabled: boolean;
+  compact: boolean;
+  onMove: (step: -1 | 1) => void;
+}) {
+  return (
+    <View style={{ flexDirection: "row", gap: 4 }}>
+      {([-1, 1] as const).map((step) => (
+        <MoveButton
+          key={step}
+          colors={colors}
+          step={step}
+          label={label}
+          edge={step === -1 ? first : last}
+          disabled={disabled}
+          compact={compact}
+          onPress={() => onMove(step)}
+        />
+      ))}
+    </View>
+  );
+}
+
 interface TextFieldProps {
   theme: Theme;
   label: string;

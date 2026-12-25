@@ -11,11 +11,11 @@ import {
   type Provider,
 } from "../shared/accounts";
 import { managedAccountKey } from "../shared/reconcile";
-import { compareMetricOrder, displayPlanBadge, formatReset, statusCaption, syncAge } from "../shared/usage";
+import { displayPlanBadge, formatReset, metricComparator, metricOrderFor, statusCaption, syncAge } from "../shared/usage";
 import { labelsFor, metricLabel } from "../shared/usage-display";
 import { useAccountDetails } from "./account-details";
 import { type Theme, usageToneColor, useNow } from "./ui";
-import { useUsageLabels } from "./usage-labels";
+import { useUsageDisplay } from "./usage-labels";
 import { useHostUsage, useRefreshWithToast } from "./usage-store";
 
 export interface AccountListProps {
@@ -35,7 +35,9 @@ export interface AccountListProps {
 /** One row per enabled account (plus the current account if soft-disabled): colour, email, plan and live quota. */
 export function AccountList({ theme, hostId, provider, settings, current, note, disabled, onPick }: AccountListProps) {
   const { colors: c } = theme;
-  const labels = labelsFor(useUsageLabels(), provider);
+  const display = useUsageDisplay();
+  const labels = labelsFor(display.labels, provider);
+  const compare = metricComparator(metricOrderFor(display.metricOrders, provider));
   const allAccounts = accountsOf(settings, provider);
   const { accounts: details, loading, error } = useAccountDetails(hostId, provider, allAccounts);
   const { reports, refreshingKeys, refreshingAll, refreshAccount } = useHostUsage(hostId);
@@ -54,7 +56,7 @@ export function AccountList({ theme, hostId, provider, settings, current, note, 
         const isCurrent = account.id === current;
         const blocked = d?.blocked ?? false;
         const rowDisabled = Boolean(disabled) || account.disabled || (blocked && !isCurrent);
-        const windows = reading ? reading.metrics.filter((m) => m.kind === "window").sort(compareMetricOrder) : [];
+        const windows = reading ? reading.metrics.filter((m) => m.kind === "window").sort(compare) : [];
         const plan = reading ? displayPlanBadge(reading.title, reading.planLabel) : null;
         const caption = reading ? statusCaption(reading) : null;
         const age = reading?.syncedAt ? syncAge(reading.syncedAt, now) : null;

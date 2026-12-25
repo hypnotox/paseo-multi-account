@@ -104,6 +104,17 @@ function rank(list: readonly string[], key: string): number {
   return index < 0 ? list.length : index;
 }
 
+type MetricOrders = Readonly<Record<string, readonly string[]>>;
+
+export function metricOrderFor(orders: MetricOrders, provider: string): readonly string[] {
+  return Object.hasOwn(orders, provider) ? (orders[provider] ?? []) : [];
+}
+
+/** Place new metrics after the saved ones, in the same order as an unconfigured source. */
+export function metricComparator(order: readonly string[]) {
+  return (a: { id: string }, b: { id: string }) => rank(order, a.id) - rank(order, b.id) || compareMetricOrder(a, b);
+}
+
 /** Sorts quota windows before balances, Gemini before 3P, and shorter windows before longer ones. */
 export function compareMetricOrder(a: { id: string }, b: { id: string }): number {
   const balanceRank = (id: string) => (id.startsWith("balance:") ? 1 : 0);
@@ -244,7 +255,7 @@ export function arrange(
 }
 
 /** Known selectable metric choices even while a provider is offline or omits a limit. */
-export function choicesFor(row: Reading, selected: readonly PinnedMetric[]): PinnedMetric[] {
+export function choicesFor(row: Reading, selected: readonly PinnedMetric[], order: readonly string[] = []): PinnedMetric[] {
   const known =
     row.provider === "codex" || row.provider === "claude"
       ? ["five_hour", "weekly"]
@@ -257,7 +268,7 @@ export function choicesFor(row: Reading, selected: readonly PinnedMetric[]): Pin
   for (const metric of [...selected, ...row.metrics]) {
     choices.set(metric.id, pinMetric(metric));
   }
-  return [...choices.values()].sort(compareMetricOrder);
+  return [...choices.values()].sort(metricComparator(order));
 }
 
 /** Default sidebar pins before the user customizes them: each reading's summary windows. */
@@ -302,27 +313,39 @@ export function ordered<T extends Pick<Selection, "key" | "provider" | "number">
   return [...items].sort((a, b) => rank(keys, a.key) - rank(keys, b.key) || compareAccounts(a, b));
 }
 
-/** Moves an account up or down in the saved order while preserving hidden/offline keys in place. */
-export function moveAccount(rows: readonly Pick<Reading, "key">[], keys: readonly string[], index: number, step: -1 | 1): string[] {
-  const next = Array.from(new Set([...keys, ...rows.map((row) => row.key)]));
-  const current = rows[index];
-  const neighbor = rows[index + step];
-  if (current && neighbor) {
-    const a = next.indexOf(current.key);
-    const b = next.indexOf(neighbor.key);
-    if (a >= 0 && b >= 0) {
-      next[a] = neighbor.key;
-      next[b] = current.key;
-    }
+/** Swap visible neighbors without disturbing saved positions for hidden accounts or missing metrics. */
+export function moveInOrder(visible: readonly string[], saved: readonly string[], index: number, step: -1 | 1): string[] {
+  const next = Array.from(new Set([...saved, ...visible]));
+  const current = visible[index];
+  const neighbor = visible[index + step];
+  if (current !== undefined && neighbor !== undefined) {
+    const a = next.indexOf(current);
+    const b = next.indexOf(neighbor);
+    next[a] = neighbor;
+    next[b] = current;
   }
   return next;
+}
+
+export function moveAccount(rows: readonly Pick<Reading, "key">[], keys: readonly string[], index: number, step: -1 | 1): string[] {
+  return moveInOrder(
+    rows.map((row) => row.key),
+    keys,
+    index,
+    step,
+  );
 }
 
 /**
  * Builds contiguous sidebar groups following the exact saved order, even when two accounts of
  * the same provider are deliberately separated.
  */
-export function groups(rows: readonly Reading[], pins: readonly Selection[], keys: readonly string[] = []): Reading[][] {
+export function groups(
+  rows: readonly Reading[],
+  pins: readonly Selection[],
+  keys: readonly string[] = [],
+  metricOrders: MetricOrders = {},
+): Reading[][] {
   const result: Reading[][] = [];
   for (const pin of ordered(pins, keys)) {
     const live = rows.find((row) => row.key === pin.key);
@@ -338,7 +361,7 @@ export function groups(rows: readonly Reading[], pins: readonly Selection[], key
             summary: false,
           },
       )
-      .sort(compareMetricOrder);
+      .sort(metricComparator(metricOrderFor(metricOrders, pin.provider)));
     const previous = result.at(-1);
     const group = previous?.[0]?.provider === pin.provider ? previous : [];
     if (!group.length) result.push(group);

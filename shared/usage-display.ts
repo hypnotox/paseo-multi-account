@@ -1,18 +1,20 @@
 import { defineSettings } from "@getpaseo/plugin";
 import { z } from "zod";
-import { compareMetricOrder, type PinnedMetric, type Selection } from "./usage.ts";
+import { metricComparator, type PinnedMetric, type Selection } from "./usage.ts";
 
-/** Custom labels are keyed by normalized usage source, then metric ID, never by login or pin. */
+/** Labels and metric order are shared by all logins of a normalized usage source. */
 export const usageDisplaySettings = defineSettings({
   id: "display",
   scope: "host",
   version: 1,
   schema: z.object({
     labels: z.record(z.string(), z.record(z.string(), z.string())).default({}),
+    metricOrders: z.record(z.string(), z.array(z.string())).default({}),
   }),
 });
 
-type UsageLabels = z.infer<typeof usageDisplaySettings.schema>["labels"];
+type UsageDisplay = z.infer<typeof usageDisplaySettings.schema>;
+type UsageLabels = UsageDisplay["labels"];
 export type SourceLabels = Readonly<Record<string, string>>;
 
 export function labelsFor(labels: UsageLabels, provider: string): SourceLabels {
@@ -44,12 +46,22 @@ export function editLabels(labels: UsageLabels, provider: string, changes: Sourc
   return next;
 }
 
+/** A null draft leaves the latest order untouched. An empty draft restores the default. */
+export function editDisplay(display: UsageDisplay, provider: string, changes: SourceLabels, order: string[] | null): UsageDisplay {
+  const labels = editLabels(display.labels, provider, changes);
+  const metricOrders = { ...display.metricOrders };
+  if (order?.length) metricOrders[provider] = order;
+  else if (order !== null) delete metricOrders[provider];
+  return { labels, metricOrders };
+}
+
 /** Prefer live names, retaining offline pins and even overrides whose source no longer reports the metric. */
 export function labelColumns(
   provider: string,
   readings: readonly Pick<Selection, "provider" | "metrics">[],
   pins: readonly Selection[],
   labels: SourceLabels,
+  order: readonly string[] = [],
 ): PinnedMetric[] {
   const columns = new Map<string, PinnedMetric>();
   for (const id of Object.keys(labels)) columns.set(id, { id, label: id });
@@ -57,5 +69,5 @@ export function labelColumns(
     if (row.provider !== provider) continue;
     for (const metric of row.metrics) columns.set(metric.id, metric);
   }
-  return [...columns.values()].sort(compareMetricOrder);
+  return [...columns.values()].sort(metricComparator(order));
 }

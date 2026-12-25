@@ -185,6 +185,20 @@ describe("ordering, grouping, and pin toggling", () => {
     expect(groups([ag], pins)[0]?.[0]?.metrics.map((m) => m.id)).toEqual(["gemini-5h", "gemini-weekly", "3p-weekly", "balance:credits"]);
   });
 
+  it("orders chips and pinned metrics per harness across live and offline accounts without changing pins", () => {
+    const first = managedReading("codex", "1");
+    const second = managedReading("codex", "2");
+    const claude = managedReading("claude", "1");
+    const pins = defaultPins([first, second, claude]);
+    const custom = ["weekly", "five_hour"];
+    const standard = ["five_hour", "weekly"];
+    const sidebar = groups([first, claude], pins, [second.key, claude.key, first.key], { codex: custom }).flat();
+    expect(sidebar.map((r) => r.key)).toEqual([second.key, claude.key, first.key]);
+    expect(sidebar.map((r) => r.metrics.map((m) => m.id))).toEqual([custom, standard, custom]);
+    expect(choicesFor(first, [], custom).map((m) => m.id)).toEqual(custom);
+    expect(pins.map((pin) => pin.metrics.map((m) => m.id))).toEqual([standard, standard, standard]);
+  });
+
   it("keeps sidebar order including split providers, preserves hidden positions on move, and supports empty pins", () => {
     const c1 = managedReading("codex", "1");
     const c2 = managedReading("codex", "2");

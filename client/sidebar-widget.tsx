@@ -8,7 +8,7 @@ import { groups, type Reading, sidebarSettings, syncAge } from "../shared/usage"
 import { labelsFor, metricLabel, type SourceLabels } from "../shared/usage-display";
 import { ACCOUNTS_SCREEN } from "./accounts-screen";
 import { type Colors, usageToneColor, useHighlight, useNow } from "./ui";
-import { useUsageLabels } from "./usage-labels";
+import { useUsageDisplay } from "./usage-labels";
 import { useRefreshWithToast, useUsage } from "./usage-store";
 
 type AccountWithAge = Reading & { age: ReturnType<typeof syncAge>; labels: SourceLabels };
@@ -185,9 +185,9 @@ function SidebarUsageSummary({ theme: { colors: c }, host, openScreen, layout }:
   const now = useNow(15_000);
   const fallbackHighlight = useHighlight();
   const handleRefresh = useRefreshWithToast(refreshAccount, accounts);
-  const labels = useUsageLabels();
+  const { labels, metricOrders } = useUsageDisplay();
 
-  const providers = groups(rows, pins, order).map((group) =>
+  const providers = groups(rows, pins, order, metricOrders).map((group) =>
     group.map((account) => ({
       ...account,
       age: syncAge(account.syncedAt, now),

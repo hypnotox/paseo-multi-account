@@ -3,54 +3,10 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { AccountSettings } from "../shared/accounts";
 import { readingColor, readingDisplayName, resolveReadingAccount } from "../shared/reconcile";
-import { choicesFor, type PinnedMetric, type Reading, type Selection } from "../shared/usage";
+import { choicesFor, metricOrderFor, type PinnedMetric, type Reading, type Selection } from "../shared/usage";
 import { labelsFor, metricLabel, type SourceLabels } from "../shared/usage-display";
-import { type Colors, usageToneColor, useHighlight } from "./ui";
-import { useUsageLabels } from "./usage-labels";
-
-function MoveButton({
-  colors: c,
-  step,
-  label,
-  edge,
-  disabled,
-  compact,
-  onPress,
-}: {
-  colors: Colors;
-  step: -1 | 1;
-  label: string;
-  edge: boolean;
-  disabled: boolean;
-  compact: boolean;
-  onPress: () => void;
-}) {
-  const { active, events } = useHighlight();
-  const earlier = step === -1;
-  const size = compact ? 34 : 28;
-  return (
-    <Pressable
-      {...events}
-      accessibilityRole="button"
-      accessibilityLabel={`Move ${label} ${earlier ? "earlier" : "later"}`}
-      disabled={edge || disabled}
-      onPress={onPress}
-      style={({ pressed }) => ({
-        width: size,
-        height: size,
-        justifyContent: "center",
-        alignItems: "center",
-        borderRadius: 7,
-        borderWidth: 1,
-        borderColor: !edge && (active || pressed) ? c.foregroundMuted : c.border,
-        backgroundColor: !edge && (active || pressed) ? c.surface2 : "transparent",
-        opacity: edge ? 0.35 : 1,
-      })}
-    >
-      <Icon name={earlier ? "ArrowUp" : "ArrowDown"} size={14} color={active ? c.foreground : c.foregroundMuted} />
-    </Pressable>
-  );
-}
+import { type Colors, MoveButtons, usageToneColor, useHighlight } from "./ui";
+import { useUsageDisplay } from "./usage-labels";
 
 function MetricChip({
   item,
@@ -144,6 +100,7 @@ function MetricChip({
 function ConfigureCard({
   row,
   labels,
+  metricOrder,
   accountSettings,
   selected,
   offline,
@@ -158,6 +115,7 @@ function ConfigureCard({
 }: {
   row: Reading;
   labels: SourceLabels;
+  metricOrder: readonly string[];
   accountSettings: AccountSettings;
   selected: readonly PinnedMetric[];
   offline: boolean;
@@ -173,23 +131,10 @@ function ConfigureCard({
   const bound = resolveReadingAccount(row, accountSettings);
   const displayName = readingDisplayName(row, accountSettings);
   const dotColor = readingColor(row, accountSettings);
-  const choices = choicesFor(row, selected);
+  const choices = choicesFor(row, selected, metricOrder);
   const summary = selected.length ? `${selected.length} pinned` : "Hidden";
   const controls = (
-    <View style={{ flexDirection: "row", gap: 4 }}>
-      {([-1, 1] as const).map((step) => (
-        <MoveButton
-          key={step}
-          colors={c}
-          step={step}
-          label={displayName}
-          edge={step === -1 ? first : last}
-          disabled={disabled}
-          compact={compact}
-          onPress={() => onMove(step)}
-        />
-      ))}
-    </View>
+    <MoveButtons colors={c} label={displayName} first={first} last={last} disabled={disabled} compact={compact} onMove={onMove} />
   );
 
   return (
@@ -266,12 +211,12 @@ export function ConfigureTab({
   onSelect: (row: Reading, metric: PinnedMetric) => void;
 }) {
   const [wide, setWide] = useState(false);
-  const labels = useUsageLabels();
+  const { labels, metricOrders } = useUsageDisplay();
   return (
     <View onLayout={(e) => setWide(e.nativeEvent.layout.width >= 760)} style={{ width: "100%", gap: 8 }}>
       <Text style={{ color: c.foregroundMuted, fontSize: 12, lineHeight: 17 }}>
-        Choose sidebar readings and move accounts with the arrows. Changes sync across devices. Turn off Paseo's built-in sidebar usage
-        under Settings → Sidebar → Usage to avoid showing both.
+        Choose sidebar readings and move accounts with the arrows. To reorder metrics, open Tags on the Accounts tab. Changes sync across
+        devices. Turn off Paseo's built-in sidebar usage under Settings → Sidebar → Usage to avoid showing both.
       </Text>
       {!accounts.length ? <Text style={{ color: c.foregroundMuted, fontSize: 13 }}>No usage accounts found.</Text> : null}
       {accounts.map((row, index) => (
@@ -279,6 +224,7 @@ export function ConfigureTab({
           key={row.key}
           row={row}
           labels={labelsFor(labels, row.provider)}
+          metricOrder={metricOrderFor(metricOrders, row.provider)}
           accountSettings={accountSettings}
           selected={pins.find((pin) => pin.key === row.key)?.metrics ?? []}
           offline={offlineKeys.has(row.key)}
