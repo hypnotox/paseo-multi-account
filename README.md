@@ -111,7 +111,7 @@ The launch maps explicit settings for inline hooks in the shared `config.toml` a
 
 ## How accounts are kept apart
 
-When an agent opens, Multi Account can host other plugins’ modules in the [shared runtime](https://github.com/hypnotox/paseo-plugin-core/blob/v0.3.0/runtime.md). Multi Account keeps login selection, launch settings and usage reports out of shared hooks and runtime checkpoints. It can select the recorded account even when the runtime is unavailable.
+When an agent opens, Multi Account can host other plugins’ modules in the [shared runtime](https://github.com/hypnotox/paseo-plugin-core/blob/v0.4.0/runtime.md). Multi Account keeps login selection, launch settings and usage reports out of shared hooks and runtime checkpoints. It can select the recorded account even when the runtime is unavailable.
 
 - **Claude:** a session on an added account starts with `CLAUDE_CONFIG_DIR` set to the account's directory.
 - **Antigravity:** a session on an added account starts as `agy --gemini_dir=<directory>` with `SSH_CONNECTION` set to `127.0.0.1 0 127.0.0.1 0`. The OS keyring holds only account 1's login, and with an SSH variable set `agy` signs in from a token file in its data directory instead. Shell commands of such a session inherit the variable, so a tool that behaves differently over SSH does so there.
@@ -119,7 +119,7 @@ When an agent opens, Multi Account can host other plugins’ modules in the [sha
 
 The session's account is stored in its metadata under `claudeAccount`, `antigravityAccount` or `codexAccount`, as its number whatever its label.
 
-With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), a handoff successor starts on its predecessor's account.
+With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), Multi Account reads the predecessor ID from handoff metadata and looks up the predecessor's account. An explicit account choice takes priority. If the inherited account is missing or disabled, the successor uses the current enabled default.
 
 ## Limits
 

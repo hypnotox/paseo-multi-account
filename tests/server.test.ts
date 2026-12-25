@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import type { UsageSourceRegistration } from "@getpaseo/plugin/server/usage";
+import { PREDECESSOR_KEY } from "paseo-plugin-core/contracts/continuity";
 import { connectRuntime, type Daemon } from "paseo-plugin-core/runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.server.ts";
@@ -333,7 +334,7 @@ describe("opening a Codex session", () => {
     const { hook, metadata } = start(configured());
     metadata.set("old", { codexAccount: "2" });
 
-    const request = { config: { provider: "codex/gpt-5.4" }, metadata: { "paseo-continuity.predecessor": "old" } };
+    const request = { config: { provider: "codex/gpt-5.4" }, metadata: { [PREDECESSOR_KEY]: "old" } };
     const result = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", { request });
 
     expect(result.metadata.codexAccount).toBe("2");
@@ -420,7 +421,7 @@ describe("a new session", () => {
     const { hook, metadata } = start(configured());
     metadata.set("old", { claudeAccount: "2" });
 
-    const request = { config: { provider: "claude/claude-sonnet-5-5" }, metadata: { "paseo-continuity.predecessor": "old" } };
+    const request = { config: { provider: "claude/claude-sonnet-5-5" }, metadata: { [PREDECESSOR_KEY]: "old" } };
     const result = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", { request });
 
     expect(result.metadata.claudeAccount).toBe("2");
@@ -429,7 +430,7 @@ describe("a new session", () => {
   it("preserves an explicit account even for a handoff", async () => {
     const { hook, metadata } = start(configured());
     metadata.set("old", { claudeAccount: "3" });
-    const request = { config: { provider: "claude" }, metadata: { "paseo-continuity.predecessor": "old", claudeAccount: "2" } };
+    const request = { config: { provider: "claude" }, metadata: { [PREDECESSOR_KEY]: "old", claudeAccount: "2" } };
     const result = await hook<typeof request | undefined>("agent.create.before", { request });
     expect((result ?? request).metadata.claudeAccount).toBe("2");
   });
@@ -440,7 +441,7 @@ describe("a new session", () => {
     const { hook, metadata } = start(settings);
     metadata.set("old", { claudeAccount: "9" });
 
-    const request = { config: { provider: "claude" }, metadata: { "paseo-continuity.predecessor": "old" } };
+    const request = { config: { provider: "claude" }, metadata: { [PREDECESSOR_KEY]: "old" } };
     const result = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", { request });
 
     expect(result.metadata.claudeAccount).toBe("2");
@@ -665,7 +666,7 @@ describe("disabled accounts on the server", () => {
     // A handoff from a predecessor on disabled account 2 falls back to enabled default 3.
     metadata.set("old", { claudeAccount: "2" });
     const handoff = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", {
-      request: { config: { provider: "claude/claude-sonnet-5-5" }, metadata: { "paseo-continuity.predecessor": "old" } },
+      request: { config: { provider: "claude/claude-sonnet-5-5" }, metadata: { [PREDECESSOR_KEY]: "old" } },
     });
     expect(handoff.metadata.claudeAccount).toBe("3");
   });

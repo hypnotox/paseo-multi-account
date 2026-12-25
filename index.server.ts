@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
-import { predecessorOf, subscription } from "paseo-plugin-core";
+import { subscription } from "paseo-plugin-core";
+import { predecessorOf } from "paseo-plugin-core/contracts/continuity";
 import { createAdapter } from "paseo-plugin-core/runtime";
 import { accountDirectories, removeAddedAccountDirectory } from "./server/account-directories.ts";
 import { antigravityHarness } from "./server/antigravity.ts";
