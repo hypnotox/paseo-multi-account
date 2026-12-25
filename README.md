@@ -4,6 +4,8 @@ Several logins on one harness setup plus synced usage meters in [Paseo](https://
 
 An added account shares the first account's configuration, plugins, skills and conversations. Only the login differs, so every account behaves like the same harness.
 
+Part of [paseo-plugins](https://github.com/hypnotox/paseo-plugins), a catalog of published Paseo plugins.
+
 ## Requirements
 
 - Paseo Git installation and updates need **npm** on the daemon host and access to GitHub. Paseo installs the pinned [paseo-plugin-core](https://github.com/hypnotox/paseo-plugin-core) library automatically. For a local path install, run `npm ci` in the checkout first.
