@@ -138,7 +138,9 @@ The session's account is stored in its metadata under `claudeAccount`, `antigrav
 
 ### Project defaults and handoffs
 
-[Better Projects](https://github.com/hypnotox/paseo-better-projects#agent-defaults) can set a default account for the selected provider on a project, folder or profile. Its picker receives the enabled accounts' provider, number and display name. Paseo's composer cannot reliably identify the project in advance, so **Automatic** leaves the choice to the host when it creates the session.
+[Better Projects](https://github.com/hypnotox/paseo-better-projects#agent-defaults) can set a default account for the selected provider on a project, folder or profile. Its picker receives the enabled accounts' provider, number and display name.
+
+On **New workspace**, **Automatic · Work** previews the account for the current project. Switch projects to see the preview change. A missing or disabled project account falls back to the provider default. Select an account by name to pin it, even if it matches the preview. The chip shows just **Automatic** when it cannot predict the choice, such as when the project specifies a different provider. The host resolves the final account at creation.
 
 When Better Projects supplies a default, Multi Account uses the first enabled account in this order.
 

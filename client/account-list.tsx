@@ -25,7 +25,7 @@ export interface AccountListProps {
   settings: AccountSettings;
   /** Null for a draft that follows the automatic selection. */
   current: string | null;
-  onAutomatic?(): void;
+  automatic?: { label: string; color: string; onPick(): void };
   /** Shown under the list, such as why switching is unavailable. */
   note?: string;
   /** Rows are not pressable while a switch runs or when the session cannot switch. */
@@ -34,7 +34,7 @@ export interface AccountListProps {
 }
 
 /** One row per enabled account (plus the current account if soft-disabled): colour, email, plan and live quota. */
-export function AccountList({ theme, hostId, provider, settings, current, note, disabled, onPick, onAutomatic }: AccountListProps) {
+export function AccountList({ theme, hostId, provider, settings, current, note, disabled, onPick, automatic }: AccountListProps) {
   const { colors: c } = theme;
   const display = useUsageDisplay();
   const labels = labelsFor(display.labels, provider);
@@ -50,11 +50,11 @@ export function AccountList({ theme, hostId, provider, settings, current, note, 
 
   return (
     <View style={{ gap: 4, minWidth: 280 }}>
-      {onAutomatic ? (
+      {automatic ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ selected: current === null }}
-          onPress={onAutomatic}
+          onPress={automatic.onPick}
           style={({ pressed }) => ({
             flexDirection: "row",
             alignItems: "center",
@@ -62,13 +62,13 @@ export function AccountList({ theme, hostId, provider, settings, current, note, 
             padding: 10,
             borderRadius: 8,
             borderWidth: 1,
-            borderColor: current === null ? c.foregroundMuted : "transparent",
+            borderColor: current === null ? automatic.color : "transparent",
             backgroundColor: pressed ? c.surface2 : "transparent",
           })}
         >
-          <Icon name="UserRound" size={18} color={c.foregroundMuted} />
+          <Icon name="UserRound" size={18} color={automatic.color} />
           <View style={{ flex: 1 }}>
-            <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>Automatic</Text>
+            <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>{automatic.label}</Text>
             <Text style={muted}>Use the project or provider default</Text>
           </View>
           {current === null ? <Icon name="Check" size={14} color={c.foreground} /> : null}

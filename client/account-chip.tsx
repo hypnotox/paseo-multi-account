@@ -15,7 +15,7 @@ import {
   showDraftChip,
 } from "../shared/accounts";
 import { AccountList } from "./account-list";
-import { draftSelection, hasProjects, subscribeProjects } from "./project-accounts";
+import { automaticAccount, draftSelection, hasProjects, subscribeProjects, workspacePreview } from "./project-accounts";
 
 /**
  * The account chip of a Claude, Antigravity or Codex draft: pressing it opens the account list, and
@@ -31,13 +31,19 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const projects = useSyncExternalStore(subscribeProjects, () => hasProjects(host.id));
+  const preview = useSyncExternalStore(subscribeProjects, () =>
+    projects && composer.context === "new-workspace" ? workspacePreview(host.id) : undefined,
+  );
 
   const provider = composer.agent.provider;
   if (composer.context === "agent" || !isAccountProvider(provider) || !showDraftChip(settings, provider)) return null;
 
   const selection = draftSelection(settings, provider, recordedAccount(composer.agent.metadata, provider), projects);
   const account = selection.current;
-  const label = account ? accountName(account) : "Automatic";
+  const automatic = automaticAccount(settings, provider, preview, composer.agent.metadata);
+  const automaticLabel = automatic ? `Automatic · ${accountName(automatic)}` : "Automatic";
+  const automaticColor = automatic ? accountColor(automatic) : theme.colors.foregroundMuted;
+  const label = account ? accountName(account) : automaticLabel;
 
   const pick = (target: Account | null) => {
     setOpen(false);
@@ -55,13 +61,13 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
         <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>{PROVIDER_LABEL[provider]} account</Text>
         {options.map((option) => {
           const selected = option?.id === account?.id;
-          const color = option ? accountColor(option) : theme.colors.foregroundMuted;
+          const color = option ? accountColor(option) : automaticColor;
           return (
             <Pressable
               key={option?.id ?? "automatic"}
               accessibilityRole="radio"
               accessibilityState={{ selected }}
-              accessibilityLabel={option ? accountName(option) : "Automatic"}
+              accessibilityLabel={option ? accountName(option) : automaticLabel}
               onPress={() => pick(option)}
               style={{
                 flexDirection: "row",
@@ -78,7 +84,7 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
               <View accessibilityElementsHidden importantForAccessibility="no">
                 <Icon name="UserRound" size={14} color={color} />
               </View>
-              <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option?.label ?? option?.id ?? "Automatic"}</Text>
+              <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option?.label ?? option?.id ?? automaticLabel}</Text>
             </Pressable>
           );
         })}
@@ -106,7 +112,7 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
         }}
       >
         <View accessibilityElementsHidden importantForAccessibility="no">
-          <Icon name="UserRound" size={14} color={account ? accountColor(account) : theme.colors.foregroundMuted} />
+          <Icon name="UserRound" size={14} color={account ? accountColor(account) : automaticColor} />
         </View>
         <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12 }}>
           {label}
@@ -120,7 +126,7 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
             provider={provider}
             settings={settings}
             current={account?.id ?? null}
-            {...(projects ? { onAutomatic: () => pick(null) } : {})}
+            {...(projects ? { automatic: { label: automaticLabel, color: automaticColor, onPick: () => pick(null) } } : {})}
             note={
               selection.enabled.length === 1
                 ? "Only one account is enabled. Manage accounts on the Accounts page."

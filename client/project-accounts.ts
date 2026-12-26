@@ -1,3 +1,4 @@
+import { predecessorOf } from "paseo-plugin-core/contracts/continuity";
 import {
   ACCOUNT_KEY,
   type AccountSettings,
@@ -9,9 +10,11 @@ import {
 } from "../shared/accounts";
 
 type Choice = { provider: string; id: string; label: string };
+type Preview = { host: string; ready: boolean; provider?: string; id?: string };
 interface Bridge {
   accounts: Map<string, readonly Choice[]>;
   projects: Map<string, symbol>;
+  previews?: Map<symbol, Preview>;
   listeners: Set<() => void>;
 }
 
@@ -67,7 +70,28 @@ export function createAccountPublisher(getHostId: () => Promise<string>) {
   };
 }
 
-/** The composer does not know which project default the daemon will apply. */
+// The composer has no form ID. Only a single matching form can identify its project.
+export function workspacePreview(hostId: string): Preview | undefined {
+  let match: Preview | undefined;
+  for (const preview of bridge().previews?.values() ?? []) {
+    if (preview.host !== hostId) continue;
+    if (match || !preview.ready) return;
+    match = preview;
+  }
+  return match;
+}
+
+export function automaticAccount(
+  settings: AccountSettings,
+  provider: Provider,
+  preview: Preview | undefined,
+  metadata: Readonly<Record<string, unknown>>,
+) {
+  if (!preview || (preview.provider && preview.provider !== provider) || predecessorOf({ metadata }) !== null) return null;
+  return resolveDraftAccount(settings, provider, preview.id);
+}
+
+/** Automatic stays unpinned even when the preview matches an explicit option. */
 export function draftSelection(settings: AccountSettings, provider: Provider, recorded: string | null, projects: boolean) {
   const enabled = enabledAccountsOf(settings, provider);
   const current = projects ? (enabled.find((item) => item.id === recorded) ?? null) : resolveDraftAccount(settings, provider, recorded);

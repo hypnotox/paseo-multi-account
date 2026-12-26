@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createAccountPublisher, draftSelection, hasProjects, subscribeProjects } from "../client/project-accounts";
+import {
+  automaticAccount,
+  createAccountPublisher,
+  draftSelection,
+  hasProjects,
+  subscribeProjects,
+  workspacePreview,
+} from "../client/project-accounts";
 import { accountSettings, DEFAULT_SETTINGS } from "../shared/accounts";
 
 const key = Symbol.for("paseo.better-projects.accounts.v1");
@@ -55,6 +62,7 @@ describe("Better Projects client registry", () => {
     const bridge = { accounts: new Map(), projects: new Map([["one", Symbol()]]), listeners: new Set<() => void>() };
     registry[key] = bridge;
     expect(hasProjects("one")).toBe(true);
+    expect(workspacePreview("one")).toBeUndefined();
     const onChange = vi.fn();
     const unsubscribe = subscribeProjects(onChange);
     const old = createAccountPublisher(async () => "one");
@@ -80,6 +88,38 @@ describe("Better Projects client registry", () => {
 });
 
 describe("draft account picker", () => {
+  it("previews only a single ready form on the chosen host and follows project changes", () => {
+    const bridge = { accounts: new Map(), projects: new Map([["one", Symbol()]]), listeners: new Set<() => void>(), previews: new Map() };
+    registry[key] = bridge;
+    const owner = Symbol();
+    const preview = { host: "one", ready: true, provider: "claude", id: "2" };
+    bridge.previews.set(owner, preview);
+    expect(workspacePreview("one")).toBe(preview);
+    expect(workspacePreview("two")).toBeUndefined();
+    bridge.previews.set(owner, { ...preview, id: "1" });
+    expect(workspacePreview("one")?.id).toBe("1");
+    const other = Symbol();
+    bridge.previews.set(other, preview);
+    expect(workspacePreview("one")).toBeUndefined();
+    bridge.previews.set(other, { host: "one", ready: false });
+    expect(workspacePreview("one")).toBeUndefined();
+    bridge.previews.delete(owner);
+    expect(workspacePreview("one")).toBeUndefined();
+  });
+
+  it("keeps automatic separate from a pick and suppresses uncertain predictions", () => {
+    const preview = { host: "one", ready: true, provider: "claude", id: "2" };
+    const resolve = (hint?: typeof preview, metadata = {}) => automaticAccount(settings, "claude", hint, metadata)?.id;
+    expect(resolve(preview)).toBe("2");
+    expect(draftSelection(settings, "claude", null, true).patch("2")).toEqual({ claudeAccount: "2" });
+    expect(resolve({ ...preview, id: "3" })).toBe("1");
+    expect(resolve({ ...preview, id: "9" })).toBe("1");
+    expect(automaticAccount(settings, "claude", { host: "one", ready: true }, {})?.id).toBe("1");
+    expect(resolve({ ...preview, provider: "codex" })).toBeUndefined();
+    expect(resolve()).toBeUndefined();
+    expect(resolve(preview, { "paseo-continuity.predecessor": "source" })).toBeUndefined();
+  });
+
   it("shows Automatic on a project host and can explicitly pick the global default or clear it", () => {
     const automatic = draftSelection(settings, "claude", null, true);
     expect(automatic.current).toBeNull();
