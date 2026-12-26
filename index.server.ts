@@ -1,10 +1,12 @@
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { subscription } from "paseo-plugin-core";
 import { predecessorOf } from "paseo-plugin-core/contracts/continuity";
 import { usesProviderCommand, withLaunch } from "paseo-plugin-core/launch";
 import { createAdapter } from "paseo-plugin-core/runtime";
+import { z } from "zod";
 import { accountDirectories, removeAddedAccountDirectory } from "./server/account-directories.ts";
 import { antigravityHarness, antigravityProviderLaunch } from "./server/antigravity.ts";
 import { claudeHarness } from "./server/claude.ts";
@@ -72,6 +74,22 @@ async function hasLiveAgentOnAccount(paseo: PluginHandlerContext["paseo"], provi
 
 export default createAdapter({ id: PLUGIN_ID, report: (error) => warn("shared runtime unavailable", error) }, registerAccounts);
 
+// Paseo 0.22.4 strips launch from third-party discovery scopes. Discovery can precede
+// any hook or RPC with a Paseo handle, so read the same config the Core installer edits.
+const codexProvider = z.object({ command: z.array(z.string()), env: z.record(z.string(), z.string()).optional() });
+
+async function sharedCodexEnv(home: string) {
+  const daemonHome = process.env.PASEO_HOME?.trim() || join(home, ".paseo");
+  try {
+    const config = JSON.parse(await readFile(join(daemonHome, "config.json"), "utf8"));
+    const provider = codexProvider.parse(config?.agents?.providers?.codex);
+    if (usesProviderCommand("codex", provider.command)) return provider.env ?? {};
+  } catch {
+    // Missing config, invalid settings or an incompatible Core command: leave primary discovery to Paseo.
+  }
+  return undefined;
+}
+
 function registerAccounts(server: PluginServerContext) {
   const home = homedir();
   const antigravity = antigravityHarness(home);
@@ -137,6 +155,12 @@ function registerAccounts(server: PluginServerContext) {
 
   const usageSources = registerUsageSources(server, {
     home,
+    sharedCodex: async () => {
+      const env = await sharedCodexEnv(home);
+      if (!env) return undefined;
+      const primary = (await readSettings()).codex.primaryDisabled ? undefined : harnesses.codex.primaryDir;
+      return { env, primary };
+    },
     addedDirs: async (provider) => {
       const values = await readSettings();
       const disabled = new Set(values[provider].added.filter((account) => account.disabled).map((account) => account.id));

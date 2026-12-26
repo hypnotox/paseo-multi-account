@@ -69,6 +69,8 @@ Antigravity refresh stays manual. Each `/usage` call contacts Google, and Paseo 
 
 On Linux with Node.js 22.18 or newer on the daemon’s `PATH`, Multi Account and [KDE Agent Scopes](https://github.com/hypnotox/paseo-kde-agent-scopes) can share one provider command per harness. This keeps Antigravity subagent tracking available on added accounts and lets both plugins apply their launch settings without taking Paseo’s launch wrapper. Each plugin works independently.
 
+Paseo 0.22.4 skips local Codex usage discovery behind the shared Node.js command. Multi Account checks the command in the daemon’s `config.json` and supplies usage for Account 1 and enabled added accounts, including while session details are open. Direct Codex launches still use Paseo’s built-in primary card. Custom wrappers do not enable this fallback.
+
 From either plugin’s installed directory (`paseo plugin ls`), run once for the providers you use. Omit either provider to configure just the other.
 
 ```bash

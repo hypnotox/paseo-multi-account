@@ -44,6 +44,8 @@ export interface UsageSourceOptions {
   home: string;
   /** The directories of the provider's added accounts as currently configured. */
   addedDirs(provider: Provider): Promise<string[]>;
+  /** Present only for the exact Core command, which Paseo treats as an opaque wrapper. */
+  sharedCodex?(): Promise<{ env: Record<string, string>; primary: string | undefined } | undefined>;
   /** The launch of an Antigravity session on the added account in `dir`. */
   antigravityLaunch(dir: string): ProviderLaunch;
   antigravityEmail(dir: string): Promise<string | null>;
@@ -95,7 +97,7 @@ function definedEnv(source: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 /**
- * Usage cards for the added Claude, Antigravity and Codex accounts. For a whole host Paseo's own
+ * Usage cards for added accounts and for primary Codex behind Core. Normally Paseo's own
  * sources find only the login of each provider's configured launch, which is the primary account;
  * an added account is chosen per session by this plugin's open hook, so no provider configuration
  * points at it.
@@ -175,14 +177,20 @@ export function registerUsageSources(server: PluginServerContext, options: Usage
         return [];
       }
       const epoch = pruneEpoch.codex;
-      const dirs = await codexHidden.visible(() => options.addedDirs("codex"));
-      const baseEnv = definedEnv(process.env);
+      // Core suppresses built-in session discovery too. Ignore even a cached hide from a previous direct launch.
+      const shared = options.sharedCodex && (await options.sharedCodex());
+      const added = shared ? await options.addedDirs("codex") : await codexHidden.visible(() => options.addedDirs("codex"));
+      const baseEnv = { ...definedEnv(process.env), ...shared?.env };
+      // Never redirect the primary to a different profile. Let vendored session discovery
+      // enforce the Codex token, API key and base URL guards for each individual directory.
+      const profile = baseEnv.CODEX_HOME || join(baseEnv.HOME || baseEnv.USERPROFILE || options.home, ".codex");
+      const dirs = shared?.primary && resolve(profile) === resolve(shared.primary) ? [shared.primary, ...added] : added;
       const found = await Promise.all(
         dirs.map(async (dir) => {
           const accounts = (
             await discoverCodex({ kind: "session", provider: "codex", env: { ...baseEnv, HOME: options.home, CODEX_HOME: dir } })
           ).filter((account) => account.harness === "Codex");
-          recordDiscovered("codex", dir, accounts, epoch);
+          if (dir !== shared?.primary) recordDiscovered("codex", dir, accounts, epoch);
           return accounts;
         }),
       );

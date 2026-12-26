@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import contribute from "../index.server.ts";
 import { ANTIGRAVITY_COMMAND } from "../server/antigravity.ts";
 import { Usage as AntigravityUsage } from "../server/vendor/antigravity/usage.ts";
+import { discover as discoverCodex } from "../server/vendor/codex/server/usage.ts";
 import {
   type AccountSettings,
   ANTIGRAVITY_USAGE_SOURCE,
@@ -48,6 +49,8 @@ let stops: (() => void | Promise<void>)[] = [];
 
 beforeEach(() => {
   isolateLogins(temp.dir);
+  vi.stubEnv("PASEO_HOME", home("daemon"));
+  vi.stubEnv("CODEX_HOME", "");
   // The plugin mirrors into directories under the home directory: never run it on the real one.
   if (homedir() !== temp.dir) throw new Error("the home directory is not the test's temporary directory");
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -66,6 +69,7 @@ afterEach(async () => {
   stops = [];
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -187,11 +191,7 @@ function start(initial: AccountSettings, command?: readonly string[], codexComma
     },
     /** The directories of the added Codex accounts' cards in a host-wide usage listing. */
     async codexCards() {
-      vi.useFakeTimers({ toFake: ["setTimeout"] });
-      const listing = usageSources.get(CODEX_USAGE_SOURCE)?.discover({ kind: "global" });
-      await vi.runAllTimersAsync();
-      vi.useRealTimers();
-      return codexCardDirs((await listing) ?? []);
+      return codexCardDirs((await usageSources.get(CODEX_USAGE_SOURCE)?.discover({ kind: "global" })) ?? []);
     },
     info: (provider: string) =>
       handlers.get(accountInfoRpc.name)?.({ provider } as never, { paseo } as never) as Promise<{
@@ -550,6 +550,64 @@ describe("the settings", () => {
 });
 
 describe("the usage cards", () => {
+  function configureCodex(command: string[], env = {}) {
+    mkdirSync(home("daemon"), { recursive: true });
+    writeFileSync(home("daemon", "config.json"), JSON.stringify({ agents: { providers: { codex: { command, env } } } }));
+  }
+
+  it("discovers and refreshes the primary through Core and keeps account 2 when session details open", async () => {
+    const argv = providerCommand("codex");
+    configureCodex(argv);
+    signInCodex(home(".codex2"), "codex-two@example.com");
+    const { usageSources } = start(configured(), undefined, argv);
+    const source = usageSources.get(CODEX_USAGE_SOURCE);
+    if (!source) throw new Error("Missing Codex source");
+    const primaryScope = { kind: "session", provider: "codex", env: { HOME: temp.dir } } as const;
+    const direct = await discoverCodex({ ...primaryScope, launch: { command: "codex", args: [], env: {} } });
+    expect(codexCardDirs(direct)).toEqual([home(".codex")]);
+    expect(await discoverCodex({ ...primaryScope, launch: { command: "node", args: argv.slice(1), env: {} } })).toEqual([]);
+    const env = { HOME: temp.dir, CODEX_HOME: home(".codex2") };
+    const session = { kind: "session", provider: "codex", env } as const;
+    const launch = { command: "node", args: argv.slice(1), env };
+    expect(await discoverCodex({ ...session, launch })).toEqual([]);
+    // Paseo strips the launch from the session call to third-party sources.
+    await source.discover(session);
+    const accounts = await source.discover({ kind: "global" });
+    expect(codexCardDirs(accounts)).toEqual([home(".codex"), home(".codex2")]);
+    const primary = accounts.find((account) => account.label === "codex-one@example.com");
+    expect(primary).toEqual(direct[0]);
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ rate_limit: { primary_window: { used_percent: 17, limit_window_seconds: 18000 } } }),
+    );
+    expect(await source.fetch(primary?.input)).toMatchObject({ status: "available", windows: [{ usedPct: 17 }] });
+  });
+
+  it.each([
+    { name: "direct Codex", argv: ["codex"] },
+    { name: "a custom wrapper", argv: ["node", "wrapper.js"] },
+    { name: "a modified Core launcher", argv: [...providerCommand("codex"), "--profile", "other"] },
+  ])("leaves primary discovery to Paseo for $name", async ({ argv }) => {
+    configureCodex(argv);
+    signInCodex(home(".codex2"));
+    expect(await start(configured()).codexCards()).toEqual([home(".codex2")]);
+  });
+
+  it.each(["CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL", "CODEX_HOME", "HOME"])(
+    "does not substitute the primary login for a shared launch overriding %s",
+    async (key) => {
+      configureCodex(providerCommand("codex"), { [key]: home("other") });
+      expect(await start(configured()).codexCards()).toEqual([]);
+    },
+  );
+
+  it("keeps the disabled primary out of shared discovery", async () => {
+    configureCodex(providerCommand("codex"));
+    const values = configured();
+    values.codex.primaryDisabled = true;
+    signInCodex(home(".codex2"));
+    expect(await start(values).codexCards()).toEqual([home(".codex2")]);
+  });
+
   it("list an added Claude account while a session is open on it", async () => {
     signInClaude(home(".claude2"));
     const { open, claudeCards } = start(configured());
