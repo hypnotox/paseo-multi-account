@@ -44,6 +44,9 @@ export const PRIMARY_ACCOUNT = "1";
 /** Account ids are the numbers the apps show for an account without a label: "Account 2". */
 const accountId = z.string().regex(/^[1-9][0-9]*$/);
 
+/** Temporary creation metadata from Better Projects. Only Multi Account resolves the slot. */
+export const projectAccountHint = z.object({ provider: z.enum(PROVIDERS), id: accountId });
+
 /** The longest label, in characters. */
 export const LABEL_MAX_LENGTH = 24;
 

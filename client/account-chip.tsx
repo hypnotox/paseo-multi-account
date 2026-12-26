@@ -1,23 +1,21 @@
 import { type PluginComposerItemProps, useComposer, useSettings } from "@getpaseo/plugin/client";
 import { Icon, Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { errorMessage } from "paseo-plugin-core";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
-  ACCOUNT_KEY,
   type Account,
   accountColor,
   accountName,
   accountSettings,
   DEFAULT_SETTINGS,
-  enabledAccountsOf,
   isAccountProvider,
   PROVIDER_LABEL,
   recordedAccount,
-  resolveDraftAccount,
   showDraftChip,
 } from "../shared/accounts";
 import { AccountList } from "./account-list";
+import { draftSelection, hasProjects, subscribeProjects } from "./project-accounts";
 
 /**
  * The account chip of a Claude, Antigravity or Codex draft: pressing it opens the account list, and
@@ -32,35 +30,38 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
   const settings = settingsState.status === "ready" ? settingsState.values : DEFAULT_SETTINGS;
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  const projects = useSyncExternalStore(subscribeProjects, () => hasProjects(host.id));
 
   const provider = composer.agent.provider;
   if (composer.context === "agent" || !isAccountProvider(provider) || !showDraftChip(settings, provider)) return null;
 
-  const account = resolveDraftAccount(settings, provider, recordedAccount(composer.agent.metadata, provider));
-  if (!account) return null;
-  const enabledAccounts = enabledAccountsOf(settings, provider);
-  const label = accountName(account);
+  const selection = draftSelection(settings, provider, recordedAccount(composer.agent.metadata, provider), projects);
+  const account = selection.current;
+  const label = account ? accountName(account) : "Automatic";
 
-  const pick = (target: Account) => {
+  const pick = (target: Account | null) => {
     setOpen(false);
-    if (target.id === account.id) return;
-    composer.setMetadata({ [ACCOUNT_KEY[provider]]: target.id }).catch((err: unknown) => {
+    const patch = selection.patch(target?.id ?? null);
+    if (!patch) return;
+    composer.setMetadata(patch).catch((err: unknown) => {
       toast.error(`Could not pick the account: ${errorMessage(err)}`);
     });
   };
 
   if (layout.compact) {
+    const options = projects ? [null, ...selection.enabled] : selection.enabled;
     return (
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
         <Text style={{ color: theme.colors.foreground, fontSize: 14 }}>{PROVIDER_LABEL[provider]} account</Text>
-        {enabledAccounts.map((option) => {
-          const selected = option.id === account.id;
+        {options.map((option) => {
+          const selected = option?.id === account?.id;
+          const color = option ? accountColor(option) : theme.colors.foregroundMuted;
           return (
             <Pressable
-              key={option.id}
+              key={option?.id ?? "automatic"}
               accessibilityRole="radio"
               accessibilityState={{ selected }}
-              accessibilityLabel={accountName(option)}
+              accessibilityLabel={option ? accountName(option) : "Automatic"}
               onPress={() => pick(option)}
               style={{
                 flexDirection: "row",
@@ -70,14 +71,14 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
                 paddingVertical: 6,
                 borderRadius: 999,
                 borderWidth: 1,
-                borderColor: selected ? accountColor(option) : theme.colors.border,
+                borderColor: selected ? color : theme.colors.border,
                 backgroundColor: selected ? theme.colors.surface2 : theme.colors.surface1,
               }}
             >
               <View accessibilityElementsHidden importantForAccessibility="no">
-                <Icon name="UserRound" size={14} color={accountColor(option)} />
+                <Icon name="UserRound" size={14} color={color} />
               </View>
-              <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option.label ?? option.id}</Text>
+              <Text style={{ color: theme.colors.foreground, fontSize: 13 }}>{option?.label ?? option?.id ?? "Automatic"}</Text>
             </Pressable>
           );
         })}
@@ -105,7 +106,7 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
         }}
       >
         <View accessibilityElementsHidden importantForAccessibility="no">
-          <Icon name="UserRound" size={14} color={accountColor(account)} />
+          <Icon name="UserRound" size={14} color={account ? accountColor(account) : theme.colors.foregroundMuted} />
         </View>
         <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12 }}>
           {label}
@@ -118,9 +119,10 @@ export function AccountChip({ theme, host, layout }: PluginComposerItemProps) {
             hostId={host.id}
             provider={provider}
             settings={settings}
-            current={account.id}
+            current={account?.id ?? null}
+            {...(projects ? { onAutomatic: () => pick(null) } : {})}
             note={
-              enabledAccounts.length === 1
+              selection.enabled.length === 1
                 ? "Only one account is enabled. Manage accounts on the Accounts page."
                 : "The new session starts on the account you pick."
             }

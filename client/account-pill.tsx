@@ -29,6 +29,7 @@ import {
   showSessionPill,
 } from "../shared/accounts";
 import { AccountList } from "./account-list";
+import { createAccountPublisher } from "./project-accounts";
 
 /**
  * The account pill above the input of each running session whose provider has more than one
@@ -130,11 +131,18 @@ export function startPills(client: PluginClientContext): () => void {
   };
 
   // Paseo re-subscribes after a reconnect, and the host sends the settings again.
-  const releaseSettings = client.subscribe(accountSettingsFeed, {}, (values) => {
-    if (stopped) return;
-    settings = values;
-    for (const agent of agents.values()) place(agent);
-  });
+  const publisher = createAccountPublisher(async () => (await client.paseo.hosts.list()).self.serverId);
+  const releaseSettings = client.subscribe(
+    accountSettingsFeed,
+    {},
+    (values) => {
+      if (stopped) return;
+      settings = values;
+      void publisher.publish(values);
+      for (const agent of agents.values()) place(agent);
+    },
+    { onClosed: publisher.dispose },
+  );
 
   (async () => {
     // Updates reach a client only while it holds an agent-list subscription.
@@ -159,6 +167,7 @@ export function startPills(client: PluginClientContext): () => void {
   return () => {
     stopped = true;
     releaseSettings();
+    publisher.dispose();
     releaseAgents?.();
     for (const entry of entries.values()) entry.registration.remove();
     entries.clear();

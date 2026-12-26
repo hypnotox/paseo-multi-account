@@ -48,7 +48,7 @@ An account shows as its number, such as **Account 2**, unless you give it a labe
 
 - **New session:** the composer toolbar of a Claude, Antigravity or Codex draft shows the account, such as **Account 2** or its label. Press it to see every account with email, plan, live quota and an inline refresh button, and pick one before the first message. On a phone, open the composer's overflow sheet and pick the account there by its label, or by its number when it has none.
 - **Running session:** a pill above the input shows the session's account. For Claude and Antigravity, press it and pick another account to move the session; the plugin reopens it and the conversation continues (stop a running turn first). For Codex, the pill is read-only and sessions stay on their starting account.
-- **Default account:** a session created without a pick records its provider's default and keeps it, even if the default changes later.
+- New sessions normally use the provider's **default account**. With Better Projects on the same host, the draft chip shows **Automatic** until you pick an account. Choose **Automatic** again to clear a pick, including in the phone's overflow sheet. The session keeps the account chosen at creation even if the [defaults](#project-defaults-and-handoffs) change later.
 - **Sidebar usage summary:** the **Accounts** sidebar row sits at the bottom of the desktop sidebar (and under **Plugins** near the top on phones) with a chevron button on the right to expand or collapse the usage summary. When the client is configured with more than one host, the row shows the active host's label beside the chevron. Expanded state defaults to open and is remembered per device; collapsing stops background usage polling when the Accounts screen is closed. Managed accounts show their `#N` in their configured colour, percentages show quota used (`—` when unavailable, `*` for a previous reading), and the right column shows sync age (`now`, `15m`, `2h`, `1d`). Hovering a desktop row swaps sync age for a per-account reload button; phones keep a clean single tap target. Turn off Paseo's built-in **Settings → Sidebar → Usage** on each device to avoid showing both summaries.
 - **Accounts & Sidebar tabs:** the **Accounts** tab compares managed accounts (with labels, colours, login emails, quota bars, balances, reset times, sync age, mirror/sign-in notices and actions) alongside any other enabled Paseo usage sources (such as OpenCode Go or Copilot) in a 2-column grid, with per-card reload and **Refresh all**. The **Sidebar** tab chooses which metric chips appear in the sidebar and reorders accounts across devices (uncheck every chip to hide an account while keeping its order). Antigravity cards refresh on demand (**Fetch**, card reload or **Refresh all**).
 
@@ -136,7 +136,18 @@ When an agent opens, Multi Account can host other plugins’ modules in the [sha
 
 The session's account is stored in its metadata under `claudeAccount`, `antigravityAccount` or `codexAccount`, as its number whatever its label.
 
-With [paseo-continuity](https://github.com/hypnotox/paseo-continuity), Multi Account reads the predecessor ID from handoff metadata and looks up the predecessor's account. An explicit account choice takes priority. If the inherited account is missing or disabled, the successor uses the current enabled default.
+### Project defaults and handoffs
+
+[Better Projects](https://github.com/hypnotox/paseo-better-projects#agent-defaults) can set a default account for the selected provider on a project, folder or profile. Its picker receives the enabled accounts' provider, number and display name. Paseo's composer cannot reliably identify the project in advance, so **Automatic** leaves the choice to the host when it creates the session.
+
+When Better Projects supplies a default, Multi Account uses the first enabled account in this order.
+
+1. Your explicit pick, even if you selected the provider's usual default.
+2. The predecessor's account for a [paseo-continuity](https://github.com/hypnotox/paseo-continuity) handoff.
+3. The default from Better Projects for that provider.
+4. The provider's default on the Accounts page.
+
+Without a project default, a handoff with no explicit pick still inherits the predecessor's enabled account. Missing or disabled accounts fall back to the provider's default. Project defaults follow the account number, so removing an account and adding a new one under the same number makes the new login eligible for those defaults.
 
 ## Limits
 

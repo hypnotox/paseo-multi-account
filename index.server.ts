@@ -26,13 +26,14 @@ import {
   cleanupAccountRpc,
   DEFAULT_SETTINGS,
   defaultAccount,
+  enabledAccountsOf,
   isAccountProvider,
   PROVIDER_LABEL,
   PROVIDERS,
   type Provider,
+  projectAccountHint,
   recordedAccount,
   resolveAccount,
-  resolveDraftAccount,
 } from "./shared/accounts.ts";
 import { listUsageRpc, refreshUsageRpc, usagePinSettings } from "./shared/usage.ts";
 import { usageDisplaySettings } from "./shared/usage-display.ts";
@@ -328,31 +329,32 @@ function registerAccounts(server: PluginServerContext) {
   const removeCreate = server.addHook("agent.create.before", async ({ request }, { paseo }) => {
     // Paseo accepts "provider/model" as the provider; paseo-continuity creates successors that way.
     const provider = request.config.provider.split("/")[0];
-    if (!isAccountProvider(provider)) return;
-    const metadata = request.metadata ?? {};
-    const values = await readSettings();
-    const recorded = recordedAccount(metadata, provider);
-    if (recorded !== null) {
-      const account = resolveDraftAccount(values, provider, recorded);
-      if (!account) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
-      if (account.id === recorded) return;
-      return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: account.id } };
-    }
+    const { "paseo-better-projects.account": hint, ...metadata } = request.metadata ?? {};
+    if (!isAccountProvider(provider)) return hint === undefined ? undefined : { ...request, metadata };
 
-    if (defaultAccount(values, provider) === null) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
-    let inherited: string | null = null;
+    const values = await readSettings();
+    const fallback = defaultAccount(values, provider);
+    if (!fallback) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
+    const enabled = enabledAccountsOf(values, provider);
+    const find = (id: unknown) => enabled.find((account) => account.id === id);
+    const recorded = recordedAccount(metadata, provider);
+    let account = find(recorded);
+    if (account && hint === undefined) return;
+
+    const project = request.config.internal || hint === undefined ? undefined : projectAccountHint.safeParse(hint).data;
+    const projectId = project?.provider === provider ? project.id : undefined;
+    // Without a project hint, a stale draft pick keeps its standalone fallback.
+    if (recorded !== null && !account && !projectId) account = fallback;
     const predecessor = predecessorOf({ metadata });
-    if (predecessor !== null) {
+    if (!account && predecessor !== null) {
       try {
         const result = await paseo.agents.ref(predecessor).refresh();
-        inherited = recordedAccount(result?.agent.metadata, provider);
+        account = find(recordedAccount(result?.agent.metadata, provider));
       } catch (err) {
-        warn(`reading handoff predecessor ${predecessor} failed; using the default account`, err);
+        warn(`reading handoff predecessor ${predecessor} failed; using account defaults`, err);
       }
     }
-    const account = resolveDraftAccount(values, provider, inherited);
-    if (!account) throw new Error(`All ${PROVIDER_LABEL[provider]} accounts are disabled.`);
-    return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: account.id } };
+    return { ...request, metadata: { ...metadata, [ACCOUNT_KEY[provider]]: (account ?? find(projectId) ?? fallback).id } };
   });
 
   server.handle(accountInfoRpc, async ({ provider }) => {

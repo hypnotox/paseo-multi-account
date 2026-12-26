@@ -23,8 +23,9 @@ export interface AccountListProps {
   hostId: string;
   provider: Provider;
   settings: AccountSettings;
-  /** The id of the account the session runs on, or will run on for a draft. */
-  current: string;
+  /** Null for a draft that follows the automatic selection. */
+  current: string | null;
+  onAutomatic?(): void;
   /** Shown under the list, such as why switching is unavailable. */
   note?: string;
   /** Rows are not pressable while a switch runs or when the session cannot switch. */
@@ -33,7 +34,7 @@ export interface AccountListProps {
 }
 
 /** One row per enabled account (plus the current account if soft-disabled): colour, email, plan and live quota. */
-export function AccountList({ theme, hostId, provider, settings, current, note, disabled, onPick }: AccountListProps) {
+export function AccountList({ theme, hostId, provider, settings, current, note, disabled, onPick, onAutomatic }: AccountListProps) {
   const { colors: c } = theme;
   const display = useUsageDisplay();
   const labels = labelsFor(display.labels, provider);
@@ -49,6 +50,30 @@ export function AccountList({ theme, hostId, provider, settings, current, note, 
 
   return (
     <View style={{ gap: 4, minWidth: 280 }}>
+      {onAutomatic ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ selected: current === null }}
+          onPress={onAutomatic}
+          style={({ pressed }) => ({
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 10,
+            padding: 10,
+            borderRadius: 8,
+            borderWidth: 1,
+            borderColor: current === null ? c.foregroundMuted : "transparent",
+            backgroundColor: pressed ? c.surface2 : "transparent",
+          })}
+        >
+          <Icon name="UserRound" size={18} color={c.foregroundMuted} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: c.foreground, fontSize: 13, fontWeight: "600" }}>Automatic</Text>
+            <Text style={muted}>Use the project or provider default</Text>
+          </View>
+          {current === null ? <Icon name="Check" size={14} color={c.foreground} /> : null}
+        </Pressable>
+      ) : null}
       {accounts.map((account) => {
         const d = details?.[account.id] ?? null;
         const slotKey = managedAccountKey(provider, account.id);

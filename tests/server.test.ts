@@ -491,6 +491,14 @@ describe("a new session", () => {
     expect((result ?? request).metadata.claudeAccount).toBe("2");
   });
 
+  it("keeps the standalone default for a stale explicit pick even if a predecessor exists", async () => {
+    const { hook, metadata } = start(configured());
+    metadata.set("old", { claudeAccount: "3" });
+    const request = { config: { provider: "claude" }, metadata: { [PREDECESSOR_KEY]: "old", claudeAccount: "9" } };
+    const result = await hook<typeof request>("agent.create.before", { request });
+    expect(result.metadata.claudeAccount).toBe("1");
+  });
+
   it("falls back to the current default when a handoff predecessor's account was removed", async () => {
     const settings = configured();
     settings.claude.defaultAccount = "2";
@@ -501,6 +509,76 @@ describe("a new session", () => {
     const result = await hook<{ metadata: Record<string, unknown> }>("agent.create.before", { request });
 
     expect(result.metadata.claudeAccount).toBe("2");
+  });
+});
+
+describe("Better Projects defaults", () => {
+  const hint = "paseo-better-projects.account";
+
+  it.each([
+    { pick: "1", previous: "3", expected: "1" },
+    { pick: "9", previous: "3", expected: "3" },
+    { pick: null, previous: "9", expected: "2" },
+  ])("selects $expected for pick $pick and predecessor $previous and consumes the hint", async ({ pick, previous, expected }) => {
+    const { hook, metadata } = start(configured());
+    metadata.set("old", { claudeAccount: previous });
+    const request = {
+      config: { provider: "claude/model" },
+      metadata: { [PREDECESSOR_KEY]: "old", claudeAccount: pick, [hint]: { provider: "claude", id: "2" }, unrelated: true },
+    };
+    const result = await hook<typeof request | undefined>("agent.create.before", { request });
+    expect((result ?? request).metadata).toEqual({ [PREDECESSOR_KEY]: "old", claudeAccount: expected, unrelated: true });
+  });
+
+  it("uses enabled slots by number, even after removal and reuse", async () => {
+    const settings = configured();
+    const { hook, change } = start(settings);
+    const request = { config: { provider: "codex/model" }, metadata: { [hint]: { provider: "codex", id: "2" } } };
+    const create = async () => (await hook<{ metadata: unknown }>("agent.create.before", { request })).metadata;
+    expect(await create()).toEqual({ codexAccount: "2" });
+    await change(accountSettings.schema.parse({ codex: { added: [{ ...settings.codex.added[0], disabled: true }] } }));
+    expect(await create()).toEqual({ codexAccount: "1" });
+    await change(accountSettings.schema.parse({}));
+    expect(await create()).toEqual({ codexAccount: "1" });
+    await change(accountSettings.schema.parse({ codex: { added: [{ id: "2", color: "blue", dir: home("replacement") }] } }));
+    expect(await create()).toEqual({ codexAccount: "2" });
+  });
+
+  it("skips disabled explicit and inherited accounts before applying the project", async () => {
+    const settings = configured();
+    settings.claude.primaryDisabled = true;
+    const { hook, metadata } = start(settings);
+    metadata.set("old", { claudeAccount: "1" });
+    const request = {
+      config: { provider: "claude" },
+      metadata: { [PREDECESSOR_KEY]: "old", claudeAccount: "1", [hint]: { provider: "claude", id: "3" } },
+    };
+    const result = await hook<typeof request>("agent.create.before", { request });
+    expect(result.metadata).toEqual({ [PREDECESSOR_KEY]: "old", claudeAccount: "3" });
+  });
+
+  it("can inherit an enabled account even when the explicit pick and project number are both stale", async () => {
+    const { hook, metadata } = start(configured());
+    metadata.set("old", { claudeAccount: "3" });
+    const request = {
+      config: { provider: "claude" },
+      metadata: { [PREDECESSOR_KEY]: "old", claudeAccount: "8", [hint]: { provider: "claude", id: "9" } },
+    };
+    const result = await hook<typeof request>("agent.create.before", { request });
+    expect(result.metadata).toEqual({ [PREDECESSOR_KEY]: "old", claudeAccount: "3" });
+  });
+
+  it.each([
+    { provider: "codex", internal: true, value: { provider: "codex", id: "2" } },
+    { provider: "codex", internal: false, value: { provider: "claude", id: "2" } },
+    { provider: "codex", internal: false, value: { provider: "codex", id: 2 } },
+    { provider: "codex", internal: false, value: null },
+    { provider: "other", internal: false, value: { provider: "other", id: "2" } },
+  ])("discards $value for $provider internal=$internal", async ({ provider, internal, value }) => {
+    const { hook } = start(configured());
+    const request = { config: { provider, internal }, metadata: { [hint]: value, other: true } };
+    const result = await hook<typeof request | undefined>("agent.create.before", { request });
+    expect((result ?? request).metadata).toEqual(provider === "codex" ? { other: true, codexAccount: "1" } : { other: true });
   });
 });
 
